@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -eu
+data="${XDG_DATA_HOME:-$HOME/.local/share}/redshift-os/display"
+if [[ ! -r "$data/cli.py" ]]; then
+    base="$(dirname -- "$(readlink -f -- "$0")")"
+    data="$base/../share/redshift-os/display"
+fi
+if [[ ! -r "$data/cli.py" ]]; then
+    printf '%s\n' 'Redshift Display backend is missing. Run ./setup install-files.' >&2
+    exit 3
+fi
+if ! command -v python3 >/dev/null; then
+    printf '%s\n' 'Redshift Display requires Python 3.' >&2
+    exit 3
+fi
+exec python3 -EsB "$data/cli.py" "$@"

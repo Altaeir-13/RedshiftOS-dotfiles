@@ -21,7 +21,7 @@ EXIT = {
 
 
 def parse(argv):
-    parser = argparse.ArgumentParser(description="Redshift Display projection and recovery")
+    parser = argparse.ArgumentParser(prog="redshift-display", allow_abbrev=False, description="Redshift Display projection and recovery")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--toggle", action="store_true", help="toggle the projection panel")
     mode.add_argument("--cycle", action="store_true", help="open the panel or advance to its next option")

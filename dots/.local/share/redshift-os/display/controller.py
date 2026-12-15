@@ -161,9 +161,12 @@ class Display:
     def finish(self, prefs, monitors, rules, *, layout=False):
         expected = connections(monitors)
         enabled = [rule for rule in rules if rule.enabled]
-        # The independent source must exist before adding any mirror.
+        removing = any(not rule.enabled and monitors[rule.name].enabled for rule in rules)
+        # Pin target coordinates before removing another head. An auto-positioned
+        # output can move when its neighbor disappears even if it already matched.
         for mirror in (False, True):
-            stage = [rule for rule in enabled if bool(rule.mirror) == mirror and not rule.matches(monitors[rule.name])]
+            stage = [rule for rule in enabled if bool(rule.mirror) == mirror
+                     and (not rule.matches(monitors[rule.name]) or (removing and not mirror and rule.x is not None))]
             if stage:
                 self.hypr.apply(stage)
                 monitors = self.wait_for(prefs, expected, lambda current: self.matches(current, stage))
@@ -288,12 +291,14 @@ class Display:
                 self.close_pending(transaction)
                 raise
             try:
+                self.hypr.evaluate("if RedshiftDisplay then RedshiftDisplay.arm(31800) end")
                 after = self.project(mode, prefs, before, confirmed, primary)
                 self.seen(after)
                 self.overlay(after)
                 transaction.update(phase="confirming", deadline=time.monotonic() + PREVIEW_SECONDS,
                                    after=json_rules(snapshot(after)))
                 write_json(self.paths.pending, transaction)
+                self.hypr.evaluate("if RedshiftDisplay then RedshiftDisplay.arm(15800) end")
                 if not Signal.send(self.paths.worker(token)):
                     raise DisplayError("rollback", "The independent rollback process exited.")
             except (OSError, DisplayError, ValueError, KeyboardInterrupt):

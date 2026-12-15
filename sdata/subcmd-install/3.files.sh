@@ -79,7 +79,7 @@ _run_rsync_and_record(){
     return 1
   fi
   touch "${INSTALLED_LISTFILE}"
-  awk -v d="$dest" '$1 ~ /^>/{ sub(/^[^ ]+ /,""); printf d "/" $0 "\n" }' "$tmp_out" >> "${INSTALLED_LISTFILE}"
+  awk -v d="$dest" '$1 ~ /^>/ || $1 ~ /^cL/ { sub(/^[^ ]+ /,""); printf "%s/%s\n", d, $0 }' "$tmp_out" >> "${INSTALLED_LISTFILE}"
   rm -f "$tmp_out"
   return 0
 }

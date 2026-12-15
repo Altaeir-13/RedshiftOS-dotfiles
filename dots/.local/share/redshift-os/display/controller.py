@@ -50,9 +50,10 @@ class Display:
         prefs = read_state(read_preferences, self.paths.preferences, DEFAULTS, issues, "preferences")
         parser = partial(read_confirmed, allow_empty=True)
         saved = read_state(parser, self.paths.confirmed_view, None, issues, "persistence")
-        if saved is None or diagnose:
+        first_read = saved is None and not self.paths.confirmed_view.exists()
+        if first_read or diagnose:
             latest = read_state(read_confirmed, self.paths.confirmed, None, issues, "persistence")
-            if saved is None:
+            if first_read:
                 saved = latest
                 if pin:
                     self.save_view(saved)
@@ -75,14 +76,26 @@ class Display:
             return latest
         return None
 
-    def finish_confirmation(self, pending, record, previous):
+    def finish_confirmation(self, pending, record, *, keep_hold=False):
         if record["token"] != pending["token"]:
             # Another session confirmed after ours reached disk. Its durable
             # receipt proves our commit, while our own pending has the layout.
+            previous = read_state(partial(read_confirmed, allow_empty=True), self.paths.confirmed_view)
             record = self.confirmation_record(pending, previous, record["history"])
         self.save_view(record)
-        self.paths.hold.unlink(missing_ok=True)
+        if not keep_hold:
+            self.paths.hold.unlink(missing_ok=True)
         self.close_pending(pending)
+
+    def recover_committed(self, prefs, pending, record, monitors):
+        missing_output = bool(monitors and not any(mon.enabled and not mon.mirror for mon in monitors.values()))
+        if missing_output:
+            safe = self.safe_layout(prefs)
+            write_bytes(self.paths.hold, b"1\n")
+            self.overlay(safe)
+            self.remember(safe)
+        changed = connections(monitors) != pending["connections"]
+        self.finish_confirmation(pending, record, keep_hold=changed)
 
     def pending(self):
         return read_state(read_pending, self.paths.pending)
@@ -329,7 +342,7 @@ class Display:
             _, confirmed = self.settings(pin=True)
             committed = self.committed(pending)
             if committed:
-                self.finish_confirmation(pending, committed, confirmed)
+                self.finish_confirmation(pending, committed)
                 _, confirmed = self.settings()
             elif self.paths.pending.exists():
                 if (pending and pending["phase"] == "confirming" and preview_remaining(pending) > 0
@@ -379,7 +392,7 @@ class Display:
             prefs, previous = self.settings()
             committed = self.committed(pending)
             if committed:
-                self.finish_confirmation(pending, committed, previous)
+                self.finish_confirmation(pending, committed)
                 return
             monitors = self.monitors(prefs)
             if (connections(monitors) != pending["connections"]
@@ -401,7 +414,7 @@ class Display:
                 commits[self.hypr.instance] = pending["token"]
                 record["commits"] = dict(list(commits.items())[-128:])
                 write_json(self.paths.confirmed, {**record, "confirmed": json_rules(record["confirmed"])}, durable=True)
-            self.finish_confirmation(pending, record, previous)
+            self.finish_confirmation(pending, record)
 
     @staticmethod
     def confirmation_record(pending, previous, history):
@@ -477,12 +490,6 @@ class Display:
             self.hypr.version()
             prefs, confirmed = self.settings()
             pending = self.pending()
-            committed = self.committed(pending)
-            if committed:
-                self.finish_confirmation(pending, committed, confirmed)
-                pending = None
-                _, confirmed = self.settings()
-            self.check_token(pending, token)
             if action == "safe":
                 safe = self.safe_layout(prefs, manual=True)
                 try:
@@ -491,7 +498,14 @@ class Display:
                     self.remember(safe)
                 finally:
                     self.close_pending(pending)
-            elif pending or self.paths.pending.exists():
+                return
+            committed = self.committed(pending)
+            if committed:
+                self.recover_committed(prefs, pending, committed, self.monitors(prefs))
+                pending = None
+                _, confirmed = self.settings()
+            self.check_token(pending, token)
+            if pending or self.paths.pending.exists():
                 self.revert(prefs, pending)
             elif confirmed:
                 monitors = self.monitors(prefs)
@@ -536,8 +550,8 @@ class Display:
             pending = self.pending()
             committed = self.committed(pending)
             if committed:
-                self.finish_confirmation(pending, committed, confirmed)
-                _, confirmed = self.settings()
+                self.recover_committed(prefs, pending, committed, monitors)
+                return
             elif self.paths.pending.exists():
                 if (not pending or pending["phase"] == "applying" or preview_remaining(pending) <= 0
                         or pending["connections"] != connections(monitors)
@@ -601,10 +615,10 @@ class Display:
                         pending = self.pending()
                         if not pending or pending["token"] != token:
                             return
-                        prefs, confirmed = self.settings()
+                        prefs, _ = self.settings()
                         committed = self.committed(pending)
                         if committed:
-                            self.finish_confirmation(pending, committed, confirmed)
+                            self.recover_committed(prefs, pending, committed, self.monitors(prefs))
                             return
                         delay = preview_remaining(pending)
                         if (pending["phase"] == "applying" or delay <= 0 or retry

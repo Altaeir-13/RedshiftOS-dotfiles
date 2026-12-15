@@ -450,6 +450,19 @@ class DisplayTests(unittest.TestCase):
         self.assertIsNone(state["pending"])
         self.assertEqual(self.json(env=other)["mode"], "external")
 
+    def test_emergency_recovery_bypasses_failed_local_confirmation(self):
+        self.pair()
+        self.apply("external", confirm=False)
+        view = self.runtime / "confirmed-view.json"
+        view.unlink()
+        view.mkdir()
+        self.call("--confirm", expect=7)
+        self.outputs(monitor("eDP-2", 0, enabled=False))
+        self.call("--safe")
+        self.assertTrue(self.json()["monitors"][0]["operational"])
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(json.loads(self.confirmed.read_bytes())["mode"], "external")
+
     def test_socket_dispatch_performs_single_action_and_never_replays_missing_ack(self):
         runtime = Path(self.env["XDG_RUNTIME_DIR"])
         instance = runtime / "hypr/test-session"

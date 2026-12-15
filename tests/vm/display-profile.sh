@@ -34,6 +34,16 @@ cat > "$lab/home/.local/bin/redshift-display" <<LAUNCHER
 if [[ "\${1:-}" == --cycle ]]; then
     exec "$root/dots/.local/bin/redshift-display" "\$@" 2>>"$lab/dispatch.log"
 fi
+if [[ "\${1:-}" == --json && "\${2:-}" == --mode && -f "$lab/hold-apply" ]]; then
+    touch "$lab/apply-started"
+    for _ in {1..100}; do
+        [[ -f "$lab/hold-apply" ]] || break
+        sleep .05
+    done
+fi
+if [[ "\${1:-}" == --json && "\${2:-}" == --restore && "\${3:-}" == --transaction ]]; then
+    printf '%s\n' "\${4:-}" >> "$lab/restore-tokens.log"
+fi
 exec "$root/dots/.local/bin/redshift-display" "\$@"
 LAUNCHER
 chmod +x "$lab/home/.local/bin/redshift-display"

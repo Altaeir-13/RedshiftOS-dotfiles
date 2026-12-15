@@ -328,6 +328,28 @@ def interaction(lab, results):
                 until(panels, lambda rows: not rows)
                 assert extended(status())
 
+                offset = log.stat().st_size
+                open_panel()
+                wait_ready(frontend, offset)
+                gate = lab / "hold-apply"
+                restore_log = lab / "restore-tokens.log"
+                logged = len(restore_log.read_text().splitlines())
+                gate.touch()
+                try:
+                    key("Return")
+                    until((lab / "apply-started").exists, bool)
+                    assert extended(status())
+                    key("Escape")
+                    assert panels()
+                finally:
+                    gate.unlink(missing_ok=True)
+                    (lab / "apply-started").unlink(missing_ok=True)
+                until(panels, lambda rows: not rows)
+                assert extended(status())
+                restored = restore_log.read_text().splitlines()[logged:]
+                assert len(restored) == 1 and re.fullmatch(r"[0-9a-f]{32}", restored[0])
+                record(f"{frontend}: Escape during apply reverted the exact pending preview")
+
         with shell(lab, "ii"):
             command("redshift-display", "--mode", "mirror")
             token = status()["pending"]["token"]

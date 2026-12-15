@@ -125,7 +125,7 @@ Execute cada linha nos dois frontends onde houver suporte. Em cada topologia, co
 | Dock USB-C/Thunderbolt com MST e duas saídas | Desacoplar e reacoplar o dock nos quatro modos, testar retorno depois de suspensão | Pendente |
 | Dois monitores com escalas distintas e uma tela rotacionada | Verificar limites do layout, cursores, janelas e leitura da confirmação | Pendente |
 
-Os ensaios atuais usam saídas virtuais. A VM Arch Linux do primeiro ensaio validou quatro modos, end-4 sem Caelestia e recuperação após remoção da saída externa virtual. O laboratório atual também confirmou os dois adaptadores, mudança de cores Material You com o painel aberto, Enter e Esc, alternância com prévia pendente, reload e desconexão virtual. O Hyprland registrou os atalhos globais do repositório. O teclado virtual do laboratório entregou as teclas de navegação e confirmação ao painel. As combinações globais com Super ainda precisam ser acionadas em um teclado físico.
+Os ensaios atuais usam saídas virtuais. A VM Arch Linux do primeiro ensaio validou quatro modos, end-4 sem Caelestia e recuperação após remoção da saída externa virtual. O laboratório atual também confirmou os dois adaptadores, mudança de cores Material You com o painel aberto, Enter, Esc durante a aplicação e a confirmação, alternância com prévia pendente, reload e desconexão virtual. O Hyprland registrou os atalhos globais do repositório. O teclado virtual do laboratório entregou as teclas de navegação e confirmação ao painel. As combinações globais com Super ainda precisam ser acionadas em um teclado físico.
 
 ## Validação de desempenho
 

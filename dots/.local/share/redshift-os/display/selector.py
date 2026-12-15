@@ -43,7 +43,7 @@ def dispatch(display, action):
             if qs:
                 for frontend in installed_frontends(display):
                     try:
-                        reply = command([qs, "-c", frontend, "--newest", "ipc", "call", "redshiftDisplay", action],
+                        reply = command([qs, "-c", frontend, "ipc", "--newest", "call", "redshiftDisplay", action],
                                         timeout=0.45)
                         if reply.returncode == 0 and reply.stdout.strip() == "ok":
                             return

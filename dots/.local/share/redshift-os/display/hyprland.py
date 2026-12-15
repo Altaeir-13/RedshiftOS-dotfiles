@@ -95,7 +95,7 @@ class Hyprland:
                 positions[match[1]] = (int(match[2]), int(match[3]))
         return positions
 
-    def apply(self, rules, *, auto=False, preferred=False):
+    def apply(self, rules, *, auto=False, preferred=False, safeguards=()):
         if not rules:
             return
         tables = []
@@ -117,8 +117,20 @@ class Hyprland:
                 fields.append('position="auto-right"')
             tables.append("{" + ",".join(fields) + "}")
         batch = "{" + ",".join(tables) + "}"
+        guard = ""
+        if safeguards:
+            if not all(name_ok(name) for name in safeguards):
+                raise DisplayError("ipc", "Invalid connector for the output safeguard.")
+            allowed = ",".join(f'["{name}"]=true' for name in safeguards)
+            guard = (
+                f"local targets={{{allowed}}}; local usable=false; "
+                "for _,m in ipairs(hl.get_monitors({all=true})) do "
+                "if targets[m.name] and m.enabled and m.dpms_status and not m.is_mirror "
+                "and m.size.width>0 and m.size.height>0 then usable=true; break end end; "
+                'assert(usable,"No live projection target"); '
+            )
         self.evaluate(
-            f"local rules={batch}; "
+            f"{guard}local rules={batch}; "
             "if RedshiftDisplay then RedshiftDisplay.apply(rules) "
             "else for _, rule in ipairs(rules) do hl.monitor(rule) end end"
         )

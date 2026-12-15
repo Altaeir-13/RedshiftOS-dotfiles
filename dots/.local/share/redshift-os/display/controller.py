@@ -178,7 +178,7 @@ class Display:
             raise DisplayError("verification", "The independent output areas overlap.")
         disable = [rule for rule in rules if not rule.enabled and not rule.matches(monitors[rule.name])]
         if disable:
-            self.hypr.apply(disable)
+            self.hypr.apply(disable, safeguards=[rule.name for rule in enabled if not rule.mirror])
             monitors = self.wait_for(prefs, expected, lambda current: self.matches(current, rules))
         return monitors
 

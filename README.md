@@ -55,6 +55,7 @@ A alternância entre as duas interfaces ocorre em **tempo de execução com um �
 - 🔒 **Dispatcher Inteligente de Bloqueio (`rice-lock`):** Gerencia a tela de bloqueio respeitando preferências locais (`hyprlock` nativo com o emblema Redshift OS centralizado ou lockers integrados do Quickshell).
 - ⌨️ **Layout de Teclado `us` / `br`:** Alternância rápida entre teclados com atalhos de brilho e áudio unificados.
 - 🛍️ **Redshift Store Nativa:** Central de aplicativos em Qt6/QML integrada nativamente ao Arch Linux (`pacman`, `yay`, AUR e AppStream), com atualização reativa aos 49 tokens Material You do sistema e guardrails de segurança avançados.
+- 🖥️ **Redshift Display:** Super + P abre o painel de projeção nos dois frontends, com prévia de 15 segundos e recuperação de vídeo após desconexão. [Modos, preferências e resgate](./docs/REDSHIFT_DISPLAY.md).
 - 🛡️ **Redshift Guard 2.0:** Sistema inteligente de supervisão contínua e recuperação da interface gráfica em 4 níveis (`redshift-ui-recover`), com atalhos de emergência no teclado (`Super + Ctrl + Shift + B` e `Ctrl + Super + R`), entrada de menu no launcher, serviço watchdog no systemd de usuário, recuperação de wallpaper/temas sem reiniciar aplicações e guia de resgate via TTY.
 - 📦 **Perfis Declarativos de Instalação:** Instale exatamente o que precisa através dos perfis `minimal`, `hybrid` ou `complete` (todos integrando a Redshift Store e o UI Recovery).
 
@@ -137,6 +138,8 @@ Para o perfil completo com todos os terminais e ferramentas extras:
 ./setup install --profile complete -f
 ```
 
+O **Redshift Display** é instalado automaticamente nos três perfis. Em uma instalação existente, `./setup install-files --profile <perfil>` atualiza o painel e o backend. Requer Hyprland 0.57.2 ou posterior com configuração Lua. [Instalação e diagnóstico do Redshift Display](./docs/REDSHIFT_DISPLAY.md#instalação).
+
 ---
 
 ## Dependências do AUR e Considerações de Segurança
@@ -193,6 +196,7 @@ Para diagnosticar a saúde dos componentes, plugins nativos e compatibilidade ap
 redshift-doctor --check           # Diagnóstico completo somente-leitura
 redshift-doctor --check caelestia  # Diagnóstico focado no Caelestia
 redshift-doctor --check guard      # ABI e monitoramento de atualizações
+redshift-doctor --check display    # Projeção, IPC, persistência e recuperação
 redshift-doctor --repair guard     # Recompilação assistida dos pacotes do Redshift
 ```
 Consulte [`docs/REDSHIFT_DOCTOR.md`](./docs/REDSHIFT_DOCTOR.md) para detalhes completos da arquitetura de resiliência.
@@ -251,6 +255,9 @@ O Guard verifica alterações de pacotes após transações do Pacman e consulta
 
 | Atalho | Ação Executada | Descrição |
 | :--- | :--- | :--- |
+| `SUPER + P` | `redshift-display --cycle` | Abre a projeção ou avança para o próximo modo disponível. |
+| `SUPER + CTRL + SHIFT + P` | `redshift-display --safe` | Recupera uma saída de vídeo funcional. |
+| `SUPER + ALT + P` | `hl.dsp.window.pin()` | Fixa ou desafixa a janela atual. |
 | `SUPER + CTRL + SHIFT + B` | `redshift-ui-recover --soft` | **Recuperação de Emergência da Interface:** Restaura a barra de tarefas e papéis de parede sem fechar suas janelas e aplicações. |
 | `CTRL + SUPER + R` | `redshift-ui-recover --restart` | **Reinício Controlado do Frontend:** Força o reinício controlado da interface ativa com validação pós-startup. |
 | `SUPER + J` | IPC `quickshell:barToggle` | **Ocultar/Exibir Barra:** Alterna a visibilidade da barra de tarefas de forma limpa (não computado como falha). |

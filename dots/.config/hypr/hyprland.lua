@@ -11,6 +11,10 @@ if is_file_exists(HOME .. "/.config/hypr/custom/env.lua") then
     require("custom.env")
 end
 
+-- Track loaded monitor rules so the projection overlay can inherit their settings.
+local projection = require("hyprland.redshift-display")
+projection.capture()
+
 -- Default configurations --
 require("hyprland.execs")
 require("hyprland.general")
@@ -39,6 +43,9 @@ end
 if is_file_exists(HOME .. "/.config/hypr/monitors.lua") then
     require("monitors")
 end
+
+-- Load any live projection overlay after the user monitor files.
+projection.setup()
 
 -- Shell overrides --
 require("hyprland.shellOverrides.main")

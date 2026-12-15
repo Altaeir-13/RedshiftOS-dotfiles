@@ -15,10 +15,10 @@ MIN_VERSION = (0, 57, 2)
 IPC_TIMEOUT = 1.5
 
 
-def command(argv, *, timeout=IPC_TIMEOUT):
+def command(argv, *, timeout=IPC_TIMEOUT, env=None):
     try:
         return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, check=False)
+                              timeout=timeout, check=False, env=env)
     except FileNotFoundError as error:
         raise DisplayError("dependency", f"{argv[0]} is not installed.") from error
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -41,16 +41,33 @@ class Hyprland:
         os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = self.instance
 
     @staticmethod
-    def resolve_instance():
+    def instances():
         result = command(["hyprctl", "-j", "instances"])
         if result.returncode:
             raise DisplayError("ipc", "Could not list sessions with hyprctl.")
         instances = decoded_json(result.stdout)
-        if isinstance(instances, list) and len(instances) == 1 and isinstance(instances[0], dict):
-            instance = instances[0].get("instance")
-            if isinstance(instance, str):
-                return instance
+        if not isinstance(instances, list):
+            raise DisplayError("ipc", "Hyprland returned an invalid session list.")
+        return [row for row in instances if isinstance(row, dict) and valid_signature(row.get("instance"))]
+
+    @staticmethod
+    def resolve_instance():
+        instances = Hyprland.instances()
+        if len(instances) == 1:
+            return instances[0]["instance"]
         raise DisplayError("instance", "Select the Hyprland session with --instance (hyprctl instances).")
+
+    def wayland_environment(self):
+        # The legacy Quickshell IPC filters by the caller's Wayland display.
+        # Fuzzel must also connect to the explicitly selected compositor.
+        for instance in self.instances():
+            display = instance.get("wl_socket")
+            if instance["instance"] == self.instance and valid_signature(display):
+                env = dict(os.environ, WAYLAND_DISPLAY=display)
+                env.pop("DISPLAY", None)
+                env.pop("WAYLAND_SOCKET", None)
+                return env
+        raise DisplayError("instance", "Could not identify the Wayland socket of the selected Hyprland session.")
 
     def ctl(self, *args):
         result = command(["hyprctl", "-i", self.instance, *args])

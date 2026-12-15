@@ -7,11 +7,14 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import ExitStack
 from dataclasses import asdict, replace
+from functools import partial
 from pathlib import Path
 
 from hyprland import MonitorEvents
 from instrumentation import mark
+from runtime import preview_remaining, preview_time
 from storage import (DEFAULTS, Paths, Signal, locked, read_confirmed, read_json, read_pending,
                      read_preferences, validate_connections, write_bytes, write_json)
 from topology import (MODES, SCHEMA, DisplayError, Rule, arrange, connections, independent,
@@ -43,11 +46,43 @@ class Display:
         self.hypr = compositor
         self.paths = Paths(compositor)
 
-    def settings(self, issues=None):
-        return (
-            read_state(read_preferences, self.paths.preferences, DEFAULTS, issues, "preferences"),
-            read_state(read_confirmed, self.paths.confirmed, None, issues, "persistence"),
-        )
+    def settings(self, issues=None, *, pin=False, diagnose=False):
+        prefs = read_state(read_preferences, self.paths.preferences, DEFAULTS, issues, "preferences")
+        parser = partial(read_confirmed, allow_empty=True)
+        saved = read_state(parser, self.paths.confirmed_view, None, issues, "persistence")
+        if saved is None or diagnose:
+            latest = read_state(read_confirmed, self.paths.confirmed, None, issues, "persistence")
+            if saved is None:
+                saved = latest
+                if pin:
+                    self.save_view(saved)
+        return prefs, saved or None
+
+    def save_view(self, record):
+        if record:
+            local = {key: value for key, value in record.items() if key != "commits"}
+            local["confirmed"] = json_rules(local["confirmed"])
+        else:
+            local = {"empty": True}
+        write_json(self.paths.confirmed_view, local)
+
+    def committed(self, pending):
+        if not pending or pending["phase"] != "confirming":
+            return None
+        latest = read_state(read_confirmed, self.paths.confirmed)
+        if latest and (latest["token"] == pending["token"]
+                       or latest.get("commits", {}).get(self.hypr.instance) == pending["token"]):
+            return latest
+        return None
+
+    def finish_confirmation(self, pending, record, previous):
+        if record["token"] != pending["token"]:
+            # Another session confirmed after ours reached disk. Its durable
+            # receipt proves our commit, while our own pending has the layout.
+            record = self.confirmation_record(pending, previous, record["history"])
+        self.save_view(record)
+        self.paths.hold.unlink(missing_ok=True)
+        self.close_pending(pending)
 
     def pending(self):
         return read_state(read_pending, self.paths.pending)
@@ -61,7 +96,7 @@ class Display:
 
     def status(self, *, diagnose=False):
         issues = []
-        prefs, confirmed = self.settings(issues)
+        prefs, confirmed = self.settings(issues, diagnose=diagnose)
         pending = read_state(read_pending, self.paths.pending, None, issues, "transaction")
         mark("monitors.start")
         inventory = self.hypr.monitors()
@@ -74,18 +109,14 @@ class Display:
         ratios = [monitors[name].aspect() for name in mirror_targets]
         warning = bool(ratios and ratios[0] and any(ratio and abs(ratio - ratios[0]) > 0.025 for ratio in ratios[1:]))
         preview = None
-        if pending and not (confirmed and confirmed["token"] == pending["token"]):
-            remaining = max(0, math.ceil((pending["deadline"] - time.monotonic()) * 1000))
+        if pending and not self.committed(pending):
+            remaining = max(0, math.ceil(preview_remaining(pending) * 1000))
             preview = {"mode": pending["mode"], "token": pending["token"], "phase": pending["phase"],
                        "remainingMs": remaining}
             if not remaining or pending["connections"] != connections(monitors):
                 issues.append({"severity": "ERROR", "code": "transaction", "message": "Interrupted display preview."})
             elif diagnose:
-                try:
-                    armed = Signal.send(self.paths.worker(preview["token"]), None)
-                except OSError:
-                    armed = False
-                if armed:
+                if self.worker_alive(preview["token"]):
                     issues.append({"severity": "WARN", "code": "preview", "message": "A display preview is pending."})
                 else:
                     issues.append({"severity": "ERROR", "code": "transaction", "message": "The rollback worker is not running."})
@@ -212,13 +243,14 @@ class Display:
         rules = arrange(chosen, ready, monitors, hints, positions, source)
         return self.finish(prefs, ready, rules, layout=True)
 
-    def seen(self, monitors):
+    def seen(self):
+        return read_state(lambda path: read_json(path, lambda value: validate_connections(value["outputs"])),
+                          self.paths.seen)
+
+    def remember(self, monitors):
         outputs = connections(monitors)
-        previous = read_state(lambda path: read_json(path, lambda value: validate_connections(value["outputs"])),
-                              self.paths.seen)
-        if outputs != previous:
+        if outputs != self.seen():
             write_json(self.paths.seen, {"outputs": outputs})
-        return outputs != previous
 
     def overlay(self, monitors):
         if not independent(monitors):
@@ -261,13 +293,29 @@ class Display:
             if pipe_write != -1:
                 os.close(pipe_write)
 
+    def worker_alive(self, token):
+        try:
+            return Signal.send(self.paths.worker(token), None)
+        except OSError:
+            return False
+
+    def arm(self, pending):
+        # The compositor backup is deliberately later than the independent
+        # worker. Rearm against the same deadline when Lua is reloaded.
+        milliseconds = max(100, math.ceil(preview_remaining(pending) * 1000) + 800)
+        self.hypr.evaluate(f"if RedshiftDisplay then RedshiftDisplay.arm({milliseconds}) end")
+
     def close_pending(self, pending):
         self.paths.pending.unlink(missing_ok=True)
-        try:
-            if pending:
-                Signal.send(self.paths.worker(pending["token"]))
-        finally:
-            self.signal_change()
+        if pending:
+            path = self.paths.worker(pending["token"])
+            try:
+                if not Signal.send(path):
+                    path.unlink(missing_ok=True)
+                self.paths.worker_lock(pending["token"]).unlink(missing_ok=True)
+            except OSError:
+                pass
+        self.signal_change()
 
     def begin(self, mode):
         with locked(self.paths.lock):
@@ -277,10 +325,15 @@ class Display:
                 prefs = read_preferences(self.paths.preferences)
             except STATE_ERRORS as error:
                 raise DisplayError("preferences", f"Invalid preferences.json: {error}") from error
-            confirmed = read_state(read_confirmed, self.paths.confirmed)
             pending = self.pending()
-            if self.paths.pending.exists():
-                if pending and pending["deadline"] > time.monotonic():
+            _, confirmed = self.settings(pin=True)
+            committed = self.committed(pending)
+            if committed:
+                self.finish_confirmation(pending, committed, confirmed)
+                _, confirmed = self.settings()
+            elif self.paths.pending.exists():
+                if (pending and pending["phase"] == "confirming" and preview_remaining(pending) > 0
+                        and self.worker_alive(pending["token"])):
                     raise DisplayError("busy", "Confirm or revert the pending projection first.")
                 self.revert(prefs, pending)
             before = self.monitors(prefs)
@@ -290,9 +343,10 @@ class Display:
             if not independent(before):
                 raise DisplayError("verification", "Run redshift-display --safe before starting a preview.")
             token = uuid.uuid4().hex
-            transaction = {"token": token, "phase": "applying", "deadline": time.monotonic() + APPLY_DEADLINE,
-                           "mode": mode, "primary": primary, "connections": connections(before),
-                           "before": json_rules(snapshot(before))}
+            before_rules = snapshot(before)
+            transaction = {"token": token, "phase": "applying", "clock": "boottime",
+                           "deadline": preview_time() + APPLY_DEADLINE, "mode": mode, "primary": primary,
+                           "connections": connections(before), "before": json_rules(before_rules)}
             write_json(self.paths.pending, transaction)
             try:
                 self.start_worker(token)
@@ -300,20 +354,21 @@ class Display:
                 self.close_pending(transaction)
                 raise
             try:
-                self.hypr.evaluate("if RedshiftDisplay then RedshiftDisplay.arm(31800) end")
+                self.arm(transaction)
                 after = self.project(mode, prefs, before, confirmed, primary)
-                self.seen(after)
+                self.remember(after)
                 self.overlay(after)
-                transaction.update(phase="confirming", deadline=time.monotonic() + PREVIEW_SECONDS,
+                transaction.update(phase="confirming", deadline=preview_time() + PREVIEW_SECONDS,
                                    after=json_rules(snapshot(after)))
                 write_json(self.paths.pending, transaction)
-                self.hypr.evaluate("if RedshiftDisplay then RedshiftDisplay.arm(15800) end")
+                self.arm(transaction)
                 if not Signal.send(self.paths.worker(token)):
                     raise DisplayError("rollback", "The independent rollback process exited.")
             except (OSError, DisplayError, ValueError, KeyboardInterrupt):
-                self.revert(prefs, self.pending())
+                self.revert(prefs, {**transaction, "before": before_rules})
                 raise
             self.signal_change()
+            return token
 
     def confirm(self, token):
         with locked(self.paths.lock, 3):
@@ -322,28 +377,44 @@ class Display:
             if not pending or pending["phase"] != "confirming":
                 raise DisplayError("no_preview", "There is no preview ready to confirm.")
             prefs, previous = self.settings()
+            committed = self.committed(pending)
+            if committed:
+                self.finish_confirmation(pending, committed, previous)
+                return
             monitors = self.monitors(prefs)
             if (connections(monitors) != pending["connections"]
                     or not self.matches(monitors, pending["after"])
-                    or pending["deadline"] <= time.monotonic()):
+                    or preview_remaining(pending) <= 0):
                 self.revert(prefs, pending)
                 raise DisplayError("verification", "The preview expired or the monitors changed. Projection reverted.")
-            geometry = (previous or {}).get("geometry", {}).copy()
-            for rules, update in ((pending["before"], True), (pending["after"], pending["mode"] == "extend")):
-                usable = [rule for rule in rules if rule.enabled and not rule.mirror and rule.x is not None]
-                for rule in usable:
-                    if (update and len(usable) > 1) or rule.name not in geometry:
-                        geometry.pop(rule.name, None)
-                        geometry[rule.name] = {"identity": monitors[rule.name].identity, "rule": asdict(rule)}
-            history = (previous or {}).get("history", [])[:]
-            history.append({"mode": pending["mode"], "time": time.time(),
-                            "outputs": [rule.name for rule in pending["after"] if rule.enabled]})
-            record = {"token": pending["token"], "mode": pending["mode"], "primary": pending["primary"],
-                      "connections": pending["connections"], "confirmed": json_rules(pending["after"]),
-                      "geometry": dict(list(geometry.items())[-128:]), "history": history[-10:]}
-            write_json(self.paths.confirmed, record, durable=True)
-            self.paths.hold.unlink(missing_ok=True)
-            self.close_pending(pending)
+            # The session lock always precedes the shared state lock. A durable
+            # receipt is written in the same replacement as the confirmed layout.
+            with locked(self.paths.commit_lock, 3):
+                latest = read_state(read_confirmed, self.paths.confirmed) or {}
+                history = latest.get("history", []) + [{
+                    "mode": pending["mode"], "time": time.time(),
+                    "outputs": [rule.name for rule in pending["after"] if rule.enabled],
+                }]
+                record = self.confirmation_record(pending, previous, history[-10:])
+                commits = latest.get("commits", {}).copy()
+                commits.pop(self.hypr.instance, None)
+                commits[self.hypr.instance] = pending["token"]
+                record["commits"] = dict(list(commits.items())[-128:])
+                write_json(self.paths.confirmed, {**record, "confirmed": json_rules(record["confirmed"])}, durable=True)
+            self.finish_confirmation(pending, record, previous)
+
+    @staticmethod
+    def confirmation_record(pending, previous, history):
+        geometry = (previous or {}).get("geometry", {}).copy()
+        for rules, update in ((pending["before"], True), (pending["after"], pending["mode"] == "extend")):
+            usable = [rule for rule in rules if rule.enabled and not rule.mirror and rule.x is not None]
+            for rule in usable:
+                if (update and len(usable) > 1) or rule.name not in geometry:
+                    geometry.pop(rule.name, None)
+                    geometry[rule.name] = {"identity": pending["connections"][rule.name], "rule": asdict(rule)}
+        return {"token": pending["token"], "mode": pending["mode"], "primary": pending["primary"],
+                "connections": pending["connections"], "confirmed": pending["after"],
+                "geometry": dict(list(geometry.items())[-128:]), "history": history}
 
     @staticmethod
     def check_token(pending, token):
@@ -352,19 +423,35 @@ class Display:
 
     def revert(self, prefs, pending):
         monitors = self.monitors(prefs)
-        if pending and pending["connections"] == connections(monitors):
+        live = connections(monitors)
+        if pending:
+            # Restore the previous rules that still address the same displays.
+            # A reused connector or a newly attached monitor keeps its live rule.
+            previous = {rule.name: rule for rule in pending["before"]
+                        if live.get(rule.name) == pending["connections"][rule.name]}
+            rules = [replace(rule, mirror="", x=None, y=None)
+                     if rule.mirror and rule.mirror not in previous else rule for rule in previous.values()]
+        else:
+            rules = []
+        if any(rule.enabled and not rule.mirror for rule in rules):
             try:
-                monitors = self.apply_exact(prefs, monitors, pending["before"])
+                monitors = self.apply_exact(prefs, monitors, rules)
             except DisplayError:
                 monitors = self.safe_layout(prefs)
         elif monitors:
             monitors = self.safe_layout(prefs)
-        self.overlay(monitors)
-        self.seen(monitors)
-        self.close_pending(pending)
+        try:
+            self.overlay(monitors)
+            self.remember(monitors)
+        finally:
+            # Bookkeeping failures after video was restored must end the preview.
+            self.close_pending(pending)
 
     def safe_layout(self, prefs, *, manual=False):
-        self.paths.overlay.unlink(missing_ok=True)
+        try:
+            self.paths.overlay.unlink(missing_ok=True)
+        except OSError:
+            pass  # Recovery must proceed even if runtime bookkeeping is unavailable.
         monitors = self.monitors(prefs)
         primary = primary_output(monitors, prefs)
         if independent(monitors) and not manual:
@@ -390,13 +477,20 @@ class Display:
             self.hypr.version()
             prefs, confirmed = self.settings()
             pending = self.pending()
+            committed = self.committed(pending)
+            if committed:
+                self.finish_confirmation(pending, committed, confirmed)
+                pending = None
+                _, confirmed = self.settings()
             self.check_token(pending, token)
             if action == "safe":
                 safe = self.safe_layout(prefs, manual=True)
-                self.overlay(safe)
-                self.seen(safe)
-                write_bytes(self.paths.hold, b"1\n")
-                self.close_pending(pending)
+                try:
+                    write_bytes(self.paths.hold, b"1\n")
+                    self.overlay(safe)
+                    self.remember(safe)
+                finally:
+                    self.close_pending(pending)
             elif pending or self.paths.pending.exists():
                 self.revert(prefs, pending)
             elif confirmed:
@@ -415,7 +509,9 @@ class Display:
         chosen = targets(mode, monitors, primary, prefs)
         saved_outputs = {rule.name for rule in confirmed["confirmed"] if rule.enabled}
         if not chosen or (mode in ("external", "mirror") and confirmed["primary"] != primary):
-            self.overlay(self.safe_layout(prefs))
+            safe = self.safe_layout(prefs)
+            self.overlay(safe)
+            self.remember(safe)
             return
         try:
             if confirmed["connections"] == connections(monitors) and set(chosen) == saved_outputs and primary == confirmed["primary"]:
@@ -425,7 +521,7 @@ class Display:
             else:
                 after = self.project(mode, prefs, monitors, confirmed, primary)
             self.overlay(after)
-            self.seen(after)
+            self.remember(after)
         except DisplayError:
             if not independent(self.monitors(prefs)):
                 self.overlay(self.safe_layout(prefs))
@@ -433,15 +529,19 @@ class Display:
 
     def reconcile(self, source):
         with locked(self.paths.lock, 8):
+            if source == "deadline" and not self.paths.pending.exists():
+                return
             prefs, confirmed = self.settings()
             monitors = self.monitors(prefs)
-            changed = self.seen(monitors)
             pending = self.pending()
-            if pending and confirmed and pending["token"] == confirmed["token"]:
-                self.close_pending(pending)
+            committed = self.committed(pending)
+            if committed:
+                self.finish_confirmation(pending, committed, confirmed)
+                _, confirmed = self.settings()
             elif self.paths.pending.exists():
-                if (not pending or pending["deadline"] <= time.monotonic()
-                        or pending["connections"] != connections(monitors)):
+                if (not pending or pending["phase"] == "applying" or preview_remaining(pending) <= 0
+                        or pending["connections"] != connections(monitors)
+                        or not self.worker_alive(pending["token"])):
                     self.revert(prefs, pending)
                 elif pending["phase"] == "confirming" and not self.matches(monitors, pending["after"]):
                     if source == "reload":
@@ -451,22 +551,47 @@ class Display:
                             self.revert(prefs, pending)
                     else:
                         self.revert(prefs, pending)
+                if self.paths.pending.is_file() and source in ("reload", "deadline"):
+                    self.arm(pending)
                 self.signal_change()
                 return
+            changed = self.seen() != connections(monitors)
             if not monitors:
                 self.paths.overlay.unlink(missing_ok=True)
+                self.remember(monitors)
             elif (changed or source == "reload") and not any(mon.enabled and not mon.mirror for mon in monitors.values()):
                 safe = self.safe_layout(prefs)
-                self.overlay(safe)
                 if confirmed and confirmed["mode"] == "external":
                     write_bytes(self.paths.hold, b"1\n")
-            elif confirmed and not self.paths.hold.exists() and (changed or source == "reload"):
-                self.replay(prefs, confirmed, monitors)
+                self.overlay(safe)
+                self.remember(safe)
+            elif changed or source == "reload":
+                _, confirmed = self.settings(pin=True)
+                if confirmed and not self.paths.hold.exists():
+                    self.replay(prefs, confirmed, monitors)
+                elif changed:
+                    self.remember(monitors)
             self.signal_change()
 
     def worker(self, token, ready_fd):
-        with Signal(self.paths.worker(token)) as wake, MonitorEvents(self.hypr) as events:
+        with ExitStack() as stack:
+            # Only the owner of this token may bind and clean up its FIFO.
+            stack.enter_context(locked(self.paths.worker_lock(token)))
+            pending = self.pending()
+            if not pending or pending["token"] != token:
+                return
+            wake = stack.enter_context(Signal(self.paths.worker(token)))
+            events = stack.enter_context(MonitorEvents(self.hypr))
             events.register(wake.fd, "wake")
+            timer = None
+            if hasattr(os, "timerfd_create"):
+                try:
+                    timer = os.timerfd_create(time.CLOCK_BOOTTIME, flags=os.TFD_CLOEXEC)
+                except OSError:
+                    pass
+                if timer is not None:
+                    stack.callback(os.close, timer)
+                    events.register(timer, "deadline")
             os.write(ready_fd, b"1")
             os.close(ready_fd)
             retry = False
@@ -477,14 +602,26 @@ class Display:
                         if not pending or pending["token"] != token:
                             return
                         prefs, confirmed = self.settings()
-                        if confirmed and confirmed["token"] == token:
-                            self.close_pending(pending)
+                        committed = self.committed(pending)
+                        if committed:
+                            self.finish_confirmation(pending, committed, confirmed)
                             return
-                        delay = pending["deadline"] - time.monotonic()
-                        if delay <= 0 or retry or pending["connections"] != connections(self.monitors(prefs)):
+                        delay = preview_remaining(pending)
+                        if (pending["phase"] == "applying" or delay <= 0 or retry
+                                or pending["connections"] != connections(self.monitors(prefs))):
                             self.revert(prefs, pending)
                             return
+                    if pending.get("clock") == "boottime":
+                        if timer is None:
+                            # Older Python on Linux has CLOCK_BOOTTIME but no timerfd.
+                            # This bounded wait is only used during the temporary preview.
+                            delay = min(delay, 1)
+                        else:
+                            os.timerfd_settime(timer, flags=os.TFD_TIMER_ABSTIME, initial=pending["deadline"])
+                            delay = None
                     notified = events.wait(delay)
+                    if "deadline" in notified:
+                        os.read(timer, 8)
                     if "wake" in notified:
                         wake.read()
                     if "topology" in notified:

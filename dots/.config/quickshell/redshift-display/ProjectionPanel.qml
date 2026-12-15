@@ -27,6 +27,12 @@ Scope {
     property string errorText: ""
     property int selection: 0
     property int queuedSteps: 0
+    onSelectionChanged: {
+        if (controller.profiling && !preview)
+            controller.mark("qml.selection." + modes[selection].id);
+    }
+    property bool rollbackAfterApply: false
+    property string startedToken: ""
     property double previewUntil: 0
     property int seconds: 0
     readonly property var preview: state?.pending ?? null
@@ -99,8 +105,12 @@ Scope {
         if (preview?.phase === "confirming") {
             previewUntil = Date.now() + preview.remainingMs;
             seconds = Math.ceil(preview.remainingMs / 1000);
-            if (oldToken !== preview.token)
+            if (oldToken !== preview.token) {
+                controller.mark("qml.preview");
                 selection = 0;
+            }
+            if (startedToken === preview.token)
+                startedToken = "";
         } else if (initial || oldToken || !available(selection)) {
             const current = modes.findIndex(mode => mode.id === state.mode && state.available[mode.id]);
             selection = Math.max(0, current >= 0 ? current : modes.findIndex((_, index) => available(index)));
@@ -124,6 +134,7 @@ Scope {
     function apply(index): void {
         if (!adjusting && !preview && available(index)) {
             selection = index;
+            startedToken = "";
             run(["--mode", modes[index].id]);
         }
     }
@@ -134,8 +145,12 @@ Scope {
     }
 
     function dismissPanel(): void {
-        if (preview?.phase === "confirming")
+        if (actionProcess.running && actionProcess.command.includes("--mode"))
+            rollbackAfterApply = true;
+        else if (preview?.phase === "confirming")
             decide(false);
+        else if (startedToken)
+            run(["--restore", "--transaction", startedToken]);
         else
             controller.close();
     }
@@ -200,10 +215,31 @@ Scope {
 
     Process {
         id: actionProcess
+        stdout: SplitParser {
+            onRead: line => {
+                try {
+                    const reply = JSON.parse(line);
+                    if (reply.ok && /^[0-9a-f]{32}$/.test(reply.token) && root.preview?.token !== reply.token)
+                        root.startedToken = reply.token;
+                } catch (error) {
+                    console.warn("Redshift Display:", error);
+                }
+            }
+        }
         onExited: (code, status) => {
-            if (code !== 0 || status !== 0) {
+            if (command.includes("--mode") && root.rollbackAfterApply) {
+                root.rollbackAfterApply = false;
+                const token = root.startedToken || root.preview?.token;
+                if (code === 0 && status === 0 && token) {
+                    Qt.callLater(() => root.run(["--restore", "--transaction", token]));
+                    return;
+                }
+            }
+            if (status === 0 && command.includes("--restore") && (code === 0 || code === 4)) {
+                root.controller.close();
+            } else if (code !== 0 || status !== 0) {
                 root.errorText = root.tr(qsTr("Could not apply this projection."));
-            } else if (command.includes("--confirm") || command.includes("--restore")) {
+            } else if (command.includes("--confirm")) {
                 root.controller.close();
             }
         }
@@ -326,14 +362,26 @@ Scope {
             anchors.fill: parent
             focus: true
             opacity: 0
+            transform: Translate {
+                id: slide
+                x: root.controller.spacing
+            }
             states: State {
                 name: "open"
                 when: window.visible && root.controller.requested
                 PropertyChanges { contents.opacity: 1 }
+                PropertyChanges { slide.x: 0 }
             }
-            transitions: Transition {
-                NumberAnimation { property: "opacity"; duration: root.controller.duration; easing.type: Easing.OutCubic }
-            }
+            transitions: [
+                Transition {
+                    to: "open"
+                    NumberAnimation { target: slide; property: "x"; duration: root.controller.duration; easing.type: Easing.OutCubic }
+                },
+                Transition {
+                    from: "open"
+                    NumberAnimation { property: "opacity"; duration: root.controller.duration; easing.type: Easing.OutCubic }
+                }
+            ]
 
             Keys.onPressed: event => {
                 switch (event.key) {

@@ -25,6 +25,15 @@ def exit_status(code):
     return EXIT.get(code, 3)
 
 
+def preview_time(clock="boottime"):
+    # A preview expires while the machine is suspended as well as while it is awake.
+    return time.monotonic() if clock == "monotonic" else time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def preview_remaining(pending):
+    return pending["deadline"] - preview_time(pending.get("clock", "monotonic"))
+
+
 def valid_signature(value):
     return (isinstance(value, str) and 0 < len(value) <= 116 and value.isascii() and value[0].isalnum()
             and all(char.isalnum() or char in "_.-" for char in value))

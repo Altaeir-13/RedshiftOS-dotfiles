@@ -45,32 +45,50 @@ def frontend_order():
 
 def endpoint_action(runtime, instance, frontend, action):
     import socket
+    import time
 
     path = os.path.join(runtime, "hypr", instance, ENDPOINTS[frontend])
     mark(f"ipc.start.{frontend}")
+    deadline = time.monotonic() + IPC_TIMEOUT
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(IPC_TIMEOUT)
+        def remaining():
+            delay = deadline - time.monotonic()
+            if delay <= 0:
+                raise TimeoutError
+            client.settimeout(delay)
+
+        def read_reply(expected):
+            reply = b""
+            while len(reply) < len(expected):
+                remaining()
+                chunk = client.recv(len(expected) - len(reply))
+                if not chunk:
+                    break
+                reply += chunk
+            return reply == expected
+
         try:
+            remaining()
             client.connect(path)
             peer = client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
             if int.from_bytes(peer[4:8], sys.byteorder) != os.getuid():
                 raise DisplayError("ipc", "Unexpected owner for the projection endpoint.")
-            with client.makefile("rb") as source:
-                # The greeting proves that the shell is responsive and no
-                # action has been sent if the endpoint times out here.
-                if source.readline(32) != b"rd-display/1\n":
-                    return False
-                try:
-                    client.sendall(action.encode("ascii") + b"\n")
-                    if source.readline(16) != b"ok\n":
-                        raise DisplayError("ipc", "Unconfirmed projection selector request.")
-                except OSError as error:
-                    raise DisplayError("ipc", "Unconfirmed projection selector request.") from error
-        except socket.timeout:
+            # Until the greeting arrives, falling back cannot replay an action.
+            if not read_reply(b"rd-display/1\n"):
+                return False
+            remaining()
+        except TimeoutError:
             mark(f"ipc.timeout.{frontend}")
             return False
         except OSError:
             return False
+        try:
+            client.sendall(action.encode("ascii") + b"\n")
+            if not read_reply(b"ok\n"):
+                raise DisplayError("ipc", "Unconfirmed projection selector request.")
+        except OSError as error:
+            mark(f"ipc.unconfirmed.{frontend}")
+            raise DisplayError("ipc", "Unconfirmed projection selector request.") from error
     mark(f"ipc.reply.{frontend}")
     return True
 

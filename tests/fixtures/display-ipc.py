@@ -16,6 +16,7 @@ with (root / "calls").open("a") as log:
 
 if tool == "qs":
     config = args[1]
+    (root / "qs-socket").write_text(os.environ.get("WAYLAND_DISPLAY", ""))
     names = (root / "frontends").read_text().split()
     if config in names:
         print("ok")
@@ -33,7 +34,8 @@ if tool == "fuzzel":
     sys.exit(0)
 
 if args == ["-j", "instances"]:
-    print(json.dumps([{"instance": sig} for sig in (root / "instances").read_text().split()]))
+    print(json.dumps([{"instance": sig, "wl_socket": f"wayland-{i}"}
+                      for i, sig in enumerate((root / "instances").read_text().split(), 1)]))
     sys.exit(0)
 
 assert args[:2] == ["-i", os.environ["HYPRLAND_INSTANCE_SIGNATURE"]]
@@ -91,4 +93,11 @@ else:
         temp = root / "outputs.tmp"
         temp.write_text(json.dumps(rows))
         temp.replace(state)
-        print("ok")
+        barrier = root / "pause_after_disable"
+        pause = barrier.exists() and f'output="{barrier.read_text()}",disabled=true' in command
+    if pause:
+        (root / "modeset_applied").touch()
+        deadline = time.monotonic() + 5
+        while not (root / "resume_ipc").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    print("ok")

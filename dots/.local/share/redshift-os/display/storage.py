@@ -5,10 +5,9 @@ import os
 import re
 import stat
 import tempfile
-import time
 from pathlib import Path
 
-from runtime import locked, private_directory, session_dir, signal_send
+from runtime import locked, preview_time, private_directory, session_dir, signal_send, valid_signature
 from topology import MODES, SCHEMA, DisplayError, Rule, name_ok, number_ok, parse_rules
 
 MAX_FILE = 256 * 1024
@@ -95,8 +94,14 @@ def valid_token(value):
     return isinstance(value, str) and TOKEN.fullmatch(value) is not None
 
 
-def read_confirmed(path):
+def read_confirmed(path, *, allow_empty=False):
     def validate(data):
+        if allow_empty and data.get("empty") is True and data.keys() == {"schema", "empty"}:
+            return {}
+        commits = data.get("commits", {})
+        if (not isinstance(commits, dict) or len(commits) > 128
+                or not all(valid_signature(instance) and valid_token(token) for instance, token in commits.items())):
+            raise ValueError("invalid session confirmation receipts")
         data["confirmed"] = parse_rules(data.get("confirmed"))
         outputs = validate_connections(data.get("connections"))
         if (not valid_token(data.get("token")) or data.get("mode") not in MODES
@@ -128,7 +133,9 @@ def read_confirmed(path):
 
 def read_pending(path):
     def validate(data):
-        if (not valid_token(data.get("token")) or not number_ok(data.get("deadline"), 0, time.monotonic() + 60)
+        clock = data.get("clock", "monotonic")  # Pre-upgrade transactions used monotonic.
+        if (clock not in ("boottime", "monotonic") or not valid_token(data.get("token"))
+                or not number_ok(data.get("deadline"), 0, preview_time(clock) + 60)
                 or data.get("phase") not in ("applying", "confirming") or data.get("mode") not in MODES):
             raise ValueError("invalid pending transaction")
         outputs = validate_connections(data.get("connections"))
@@ -182,6 +189,8 @@ class Paths:
         self.runtime = Path(session_dir(compositor.runtime, compositor.instance))
         self.lock = self.runtime / "operation.lock"
         self.pending = self.runtime / "pending.json"
+        self.confirmed_view = self.runtime / "confirmed-view.json"
+        self.commit_lock = self.confirmed.parent / ".commit.lock"
         self.overlay = self.runtime / "rules.tsv"
         self.seen = self.runtime / "connections.json"
         self.hold = self.runtime / "safe"
@@ -192,3 +201,6 @@ class Paths:
 
     def worker(self, token):
         return self.runtime / f"preview-{token}.fifo"
+
+    def worker_lock(self, token):
+        return self.runtime / f"preview-{token}.lock"

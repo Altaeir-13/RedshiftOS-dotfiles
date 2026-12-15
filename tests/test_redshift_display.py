@@ -2,8 +2,10 @@
 import json
 import os
 import signal
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -57,6 +59,34 @@ class DisplayTests(unittest.TestCase):
             while list(self.runtime.glob("preview-*.fifo")) and time.monotonic() < end:
                 time.sleep(0.02)
 
+    def wait_until(self, predicate, seconds=5):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if predicate():
+                return
+            time.sleep(0.02)
+        self.assertTrue(predicate())
+
+    def pause_after_modeset(self):
+        self.write("pause_after_disable", "eDP-2")
+        process = subprocess.Popen([str(DISPLAY), "--mode", "external"], env=self.env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait, 6)
+        self.addCleanup((self.root / "resume_ipc").touch)
+        self.wait_until((self.root / "modeset_applied").exists)
+        return process
+
+    def worker_pid(self, process):
+        task = Path(f"/proc/{process.pid}/task/{process.pid}/children")
+        for pid in map(int, task.read_text().split()):
+            try:
+                args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            except FileNotFoundError:
+                continue
+            if b"--worker" in args:
+                return pid
+        self.fail("The rollback worker is not a child of the transaction")
+
     def write(self, path, text):
         file = self.root / path
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -77,16 +107,24 @@ class DisplayTests(unittest.TestCase):
             self.assertEqual(result.returncode, expect, (arguments, result.stdout, result.stderr))
         return result
 
-    def json(self, *arguments, expect=0):
-        return json.loads(self.call("--json", *arguments, expect=expect).stdout)
+    def json(self, *arguments, expect=0, env=None):
+        return json.loads(self.call("--json", *arguments, expect=expect, env=env).stdout)
+
+    def other_session(self, name="second-session"):
+        root = self.root / name
+        root.mkdir()
+        for filename in ("positions", "version", "instances", "frontends", "outputs"):
+            (root / filename).write_bytes((self.root / filename).read_bytes())
+        return {**self.env, "HYPRLAND_INSTANCE_SIGNATURE": name, "DISPLAY_MOCK_ROOT": str(root)}
 
     def calls(self, tool=None):
         calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
         return [args for args in calls if tool is None or args[0] == tool]
 
     def apply(self, mode, confirm=True):
-        self.json("--mode", mode)
+        reply = self.json("--mode", mode)
         status = self.json()
+        self.assertEqual(status["pending"]["token"], reply["token"])
         self.assertEqual(status["mode"], mode)
         self.assertEqual(status["pending"]["phase"], "confirming")
         self.assertLessEqual(status["pending"]["remainingMs"], 15000)
@@ -192,6 +230,105 @@ class DisplayTests(unittest.TestCase):
         self.assertFalse(self.pending.exists())
         self.call("--confirm", "--transaction", preview["token"], expect=4)
 
+    def test_hotplug_restores_old_outputs_instead_of_leaving_external_preview(self):
+        self.outputs(monitor("eDP-2", 0), monitor("HDMI-A-2", 1, x=1920, enabled=False))
+        preview = self.apply("external", confirm=False)["pending"]
+        self.outputs(monitor("eDP-2", 0, enabled=False), monitor("HDMI-A-2", 1),
+                     monitor("DP-8", 2, x=3840))
+        self.call("--event", "hotplug")
+        self.call("--confirm", "--transaction", preview["token"], expect=4)
+        enabled = {mon["name"] for mon in self.json()["monitors"] if mon["operational"]}
+        self.assertEqual(enabled, {"eDP-2", "DP-8"})
+        self.assertFalse(self.confirmed.exists())
+
+    def test_mirror_source_unplug_during_concurrent_confirmation_and_hotplug(self):
+        self.pair()
+        token = self.apply("mirror", confirm=False)["pending"]["token"]
+        sink = monitor("HDMI-A-2", 1)
+        sink["mirrorOf"] = "0"
+        self.outputs(sink)
+        with subprocess.Popen([str(DISPLAY), "--confirm", "--transaction", token], env=self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as confirm:
+            self.call("--event", "hotplug")
+            confirm.communicate(timeout=6)
+        self.assertIn(confirm.returncode, (4, 6))
+        self.assertFalse(self.confirmed.exists())
+        self.assertFalse(self.pending.exists())
+        self.assertTrue(self.json()["monitors"][0]["operational"])
+        self.assertEqual(self.json()["monitors"][0]["mirror"], "")
+
+    def test_hotplug_does_not_replay_rules_onto_a_different_display_on_same_connector(self):
+        self.pair(enabled=False)
+        self.apply("external", confirm=False)
+        replacement = monitor("HDMI-A-2", 1, width=2560, height=1440, x=1920)
+        replacement["serial"] = "replacement"
+        self.outputs(monitor("eDP-2", 0, enabled=False), replacement)
+        self.call("--event", "hotplug")
+        layout = {mon["name"]: mon for mon in self.json()["monitors"]}
+        self.assertTrue(layout["eDP-2"]["operational"])
+        self.assertTrue(layout["HDMI-A-2"]["operational"])
+        self.assertEqual(layout["HDMI-A-2"]["width"], 2560)
+
+    def test_worker_recovers_after_backend_is_killed_between_modeset_and_ack(self):
+        self.pair()
+        apply = self.pause_after_modeset()
+        self.assertEqual(json.loads(self.pending.read_bytes())["phase"], "applying")
+        apply.kill()
+        apply.wait(timeout=5)
+        self.wait_until(lambda: not self.pending.exists())
+        self.assertEqual(self.json()["mode"], "extend")
+
+    def test_duplicate_worker_cannot_steal_the_live_rollback_fifo(self):
+        self.pair()
+        token = self.apply("mirror", confirm=False)["pending"]["token"]
+        fifo = self.runtime / f"preview-{token}.fifo"
+        inode = fifo.stat().st_ino
+        self.call("--worker", token, "3", expect=5)
+        self.assertEqual(fifo.stat().st_ino, inode)
+        self.call("--restore", "--transaction", token)
+        self.assertFalse(self.pending.exists())
+
+    def test_reload_rearms_preview_then_recovers_if_worker_is_killed(self):
+        self.pair()
+        apply = self.pause_after_modeset()
+        pid = self.worker_pid(apply)
+        (self.root / "resume_ipc").touch()
+        self.assertEqual(apply.wait(timeout=5), 0)
+        initial = self.json()["pending"]
+        self.call("--event", "reload")
+        self.assertEqual(self.json()["pending"]["token"], initial["token"])
+        arms = [call[-1] for call in self.calls("hyprctl") if "RedshiftDisplay.arm(" in call[-1]]
+        self.assertGreaterEqual(len(arms), 3)
+        os.kill(pid, signal.SIGKILL)
+        self.call("--event", "reload")
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.json()["mode"], "extend")
+
+    def test_deadline_uses_boot_time_after_simulated_suspend(self):
+        self.pair()
+        preview = self.apply("external", confirm=False)["pending"]
+        pending = json.loads(self.pending.read_bytes())
+        self.assertEqual(pending["clock"], "boottime")
+        # Replay a persisted deadline that elapsed in the boot-time clock.
+        # This simulates resume without changing the running host's clock.
+        pending["deadline"] = time.clock_gettime(time.CLOCK_BOOTTIME) - 1
+        temp = self.pending.with_suffix(".simulated")
+        temp.write_text(json.dumps(pending))
+        temp.replace(self.pending)
+        self.call("--event", "deadline")
+        self.assertEqual(self.json()["mode"], "extend")
+        self.call("--confirm", "--transaction", preview["token"], expect=4)
+
+    def test_rollback_restores_video_even_if_overlay_cannot_be_written(self):
+        self.pair()
+        self.apply("external", confirm=False)
+        overlay = self.runtime / "rules.tsv"
+        overlay.unlink()
+        overlay.mkdir()
+        self.call("--restore", expect=7)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.json()["mode"], "extend")
+
     def test_ipc_failure_and_failed_verification(self):
         self.pair(enabled=False)
         self.write("ipc_fail", "")
@@ -275,6 +412,78 @@ class DisplayTests(unittest.TestCase):
         self.call("--event", "reload", env={**self.env, "HYPRLAND_INSTANCE_SIGNATURE": "next-login"})
         self.assertEqual(self.json()["mode"], "internal")
         self.assertEqual(config.read_bytes(), original)
+
+    def test_sessions_replay_their_own_confirmations_even_on_identical_connectors(self):
+        self.pair()
+        other = self.other_session()
+        self.call("--event", "reload", env=other)
+        self.apply("internal")
+        self.call("--event", "reload", env=other)
+        self.assertEqual(self.json(env=other)["mode"], "extend")
+        self.assertIsNone(self.json(env=other)["confirmedMode"])
+        self.call("--mode", "external", env=other)
+        self.call("--confirm", env=other)
+        self.pair()
+        self.call("--event", "reload")
+        self.assertEqual(self.json()["mode"], "internal")
+        self.assertEqual(self.json(env=other)["mode"], "external")
+        self.assertEqual(json.loads(self.confirmed.read_bytes())["mode"], "external")
+
+    def test_durable_receipt_survives_local_write_error_and_another_session_commit(self):
+        self.pair()
+        other = self.other_session()
+        self.call("--event", "reload", env=other)
+        preview = self.apply("internal", confirm=False)["pending"]
+        view = self.runtime / "confirmed-view.json"
+        view.unlink()
+        view.mkdir()
+        self.call("--confirm", "--transaction", preview["token"], expect=7)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(json.loads(self.confirmed.read_bytes())["token"], preview["token"])
+        self.call("--mode", "external", env=other)
+        self.call("--confirm", env=other)
+        view.rmdir()
+        self.call("--event", "deadline")
+        state = self.json()
+        self.assertEqual(state["mode"], "internal")
+        self.assertEqual(state["confirmedMode"], "internal")
+        self.assertIsNone(state["pending"])
+        self.assertEqual(self.json(env=other)["mode"], "external")
+
+    def test_socket_dispatch_performs_single_action_and_never_replays_missing_ack(self):
+        runtime = Path(self.env["XDG_RUNTIME_DIR"])
+        instance = runtime / "hypr/test-session"
+        instance.mkdir(parents=True)
+        requests = []
+        with socket.socket(socket.AF_UNIX) as endpoint:
+            endpoint.bind(str(instance / ".rd-ii"))
+            endpoint.listen()
+            endpoint.settimeout(4)
+
+            def serve():
+                for ack in (True, True, False):
+                    channel, _ = endpoint.accept()
+                    with channel, channel.makefile("rb") as source:
+                        channel.sendall(b"rd-display/1\n")
+                        requests.append(source.readline())
+                        if ack:
+                            channel.sendall(b"ok\n")
+
+            peer = threading.Thread(target=serve, daemon=True)
+            peer.start()
+            self.call("--cycle")
+            self.call("--cycle")
+            self.call("--toggle", expect=3)
+            peer.join(timeout=5)
+        self.assertEqual(requests, [b"cycle\n", b"cycle\n", b"toggle\n"])
+        self.assertFalse((self.root / "calls").exists())
+        self.assertFalse(self.pending.exists())
+
+    def test_legacy_ipc_targets_selected_wayland_socket(self):
+        self.write("instances", "test-session other")
+        env = {**self.env, "WAYLAND_DISPLAY": "wayland-1"}
+        self.call("--instance", "other", "--cycle", env=env)
+        self.assertEqual((self.root / "qs-socket").read_text(), "wayland-2")
 
     def test_switch_frontend_and_repeated_dispatch_are_read_only(self):
         self.pair()

@@ -2863,7 +2863,9 @@ EOF
         printf 'hl.monitor({output="DP-2", position="0x0"})\n' > "$monitor"
         ./setup install-files --profile "$display_profile" --exp-files -f >/dev/null || exit 9
         grep -Fxq "$XDG_BIN_HOME/redshift-display" "$filelist" || exit 10
-        grep -Fxq "$XDG_DATA_HOME/redshift-os/display/cli.py" "$filelist" || exit 11
+        for module in cli.py frontend.py runtime.py; do
+            grep -Fxq "$XDG_DATA_HOME/redshift-os/display/$module" "$filelist" || exit 11
+        done
         grep -Fxq "$qs_dir/ii/redshiftDisplay" "$filelist" || exit 12
         grep -Fxq '{"schema":1,"primary":"DP-2"}' "$prefs" || exit 13
         grep -Fxq 'confirmed display data' "$state" || exit 14

@@ -82,9 +82,16 @@ local function range(value, minimum, maximum)
 end
 
 local function overlay_rules(path)
-    local file = io.open(path, "r")
+    -- The private runtime file may be corrupt. On Linux, opening a FIFO
+    -- read/write does not wait for a peer, and seeking rejects it before reading.
+    local file = io.open(path, "r+")
     if not file then return end
-    local raw = file:read(32769)
+    local size = file:seek("end")
+    if not size or size < 2 or size > 32768 or not file:seek("set", 0) then
+        file:close()
+        return
+    end
+    local raw = file:read(size)
     file:close()
     if not raw or #raw > 32768 or raw:sub(1, 2) ~= "1\n" then return end
     local connected, parsed, rules = {}, {}, {}
@@ -111,7 +118,7 @@ local function overlay_rules(path)
                 and range(x, -262144, 262144) and range(y, -262144, 262144)) then return end
             if mon.size.width ~= tonumber(width) or mon.size.height ~= tonumber(height)
                 or mon.transform ~= tonumber(transform) or math.abs(mon.scale - tonumber(scale)) > 0.001
-                or mon.is_mirror ~= (mirror ~= "-") then return end
+                or math.abs(mon.refresh_rate - tonumber(hz)) > 0.1 or mon.is_mirror ~= (mirror ~= "-") then return end
             if mirror ~= "-" then
                 if not connector(mirror) or mirror == name then return end
                 local source = connected[mirror]
@@ -162,12 +169,7 @@ function display.arm(timeout)
     end
     deadline_timer = hl.timer(function()
         deadline_timer = nil
-        if not runtime_dir then return end
-        local pending = io.open(runtime_dir .. "/pending.json", "r")
-        if pending then
-            pending:close()
-            hl.exec_cmd(command .. "deadline")
-        end
+        hl.exec_cmd(command .. "deadline")
     end, { timeout = timeout, type = "oneshot" })
 end
 
@@ -177,7 +179,8 @@ function display.setup()
 
     local runtime = os.getenv("XDG_RUNTIME_DIR")
     local instance = os.getenv("HYPRLAND_INSTANCE_SIGNATURE")
-    if runtime and runtime:sub(1, 1) == "/" and instance and instance:match("^[%w_.%-]+$") then
+    if runtime and runtime:sub(1, 1) == "/" and instance and #instance <= 116
+        and instance:match("^[A-Za-z0-9][A-Za-z0-9_.%-]*$") then
         runtime_dir = runtime .. "/redshift-display/" .. instance
         local rules = overlay_rules(runtime_dir .. "/rules.tsv")
         if rules then display.apply(rules) end

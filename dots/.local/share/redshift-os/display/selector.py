@@ -25,13 +25,14 @@ def dispatch(display, action, *, frontends):
             mark("dispatch.lock.ready")
             if Signal.send(display.paths.fallback, action):
                 return
+            env = display.hypr.wayland_environment()
             qs = shutil.which("qs") or shutil.which("quickshell")
             if qs:
                 for frontend in frontends:
                     try:
                         mark(f"ipc.start.{frontend}")
                         reply = command([qs, "-c", frontend, "ipc", "--newest", "call", "redshiftDisplay", action],
-                                        timeout=0.45)
+                                        timeout=0.45, env=env)
                         mark(f"ipc.reply.{frontend}")
                         if reply.returncode == 0 and reply.stdout.strip() == "ok":
                             return
@@ -46,7 +47,7 @@ def dispatch(display, action, *, frontends):
             # selectors must acquire the same lease before displaying a window.
             panel.enter_context(locked(display.paths.panel_lock))
             signals = panel.enter_context(Signal(display.paths.fallback))
-        run_fallback(display, binary, signals)
+        run_fallback(display, binary, signals, env)
 
 
 def watch(display, output):
@@ -98,7 +99,7 @@ def fuzzel_rows(state, portuguese):
     return rows, heading, MODES, available
 
 
-def run_fallback(display, binary, signals):
+def run_fallback(display, binary, signals, env):
     portuguese = (locale.getlocale()[0] or "").startswith("pt")
     preselect = None
     had_preview = False
@@ -120,7 +121,7 @@ def run_fallback(display, binary, signals):
                     "--prompt", f"{heading} › ", "--select-index", str(preselect)]
             if state["focused"]:
                 argv.extend(("--output", state["focused"]))
-            selected, change = fuzzel_choice(argv, rows, events, signals, state["pending"])
+            selected, change = fuzzel_choice(argv, rows, events, signals, state["pending"], env)
             if change:
                 if "cycle" in change and available:
                     preselect = available[(available.index(preselect) + change.count("cycle")) % len(available)]
@@ -143,9 +144,9 @@ def run_fallback(display, binary, signals):
             preselect = None
 
 
-def fuzzel_choice(argv, rows, events, signals, pending):
+def fuzzel_choice(argv, rows, events, signals, pending, env):
     deadline = time.monotonic() + pending["remainingMs"] / 1000 if pending else None
-    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env) as child:
         assert child.stdin is not None and child.stdout is not None
         child.stdin.write("\n".join(rows) + "\n")
         child.stdin.close()

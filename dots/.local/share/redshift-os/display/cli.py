@@ -13,7 +13,7 @@ import time
 
 from controller import Display
 from hyprland import Hyprland
-from runtime import exit_status
+from runtime import exit_status, preview_remaining
 from frontend import run_action, run_watcher
 from storage import locked, valid_token
 from topology import MODES, SCHEMA, DisplayError
@@ -43,7 +43,8 @@ def parse(argv):
     if args.transaction is not None and (not valid_token(args.transaction) or not (args.confirm or args.restore)):
         parser.error("--transaction requires a preview token and --confirm or --restore")
     if args.worker and (not valid_token(args.worker[0]) or not args.worker[1].isascii()
-                        or not args.worker[1].isdecimal() or not 3 <= int(args.worker[1]) <= 1024):
+                        or not args.worker[1].isdecimal() or len(args.worker[1]) > 10
+                        or not 3 <= int(args.worker[1]) < 2**31):
         parser.error("invalid rollback worker arguments")
     return args
 
@@ -71,12 +72,19 @@ def run(display, args):
     elif args.worker:
         display.worker(args.worker[0], int(args.worker[1]))
     elif args.event:
-        display.reconcile(args.event)
+        for delay in (0.25, 0.5, None):
+            try:
+                display.reconcile(args.event)
+                break
+            except (DisplayError, OSError):
+                if delay is None:
+                    raise
+                time.sleep(delay)
     elif args.transitioning:
         try:
             with locked(display.paths.lock, shared=True):
                 pending = display.pending()
-                return 0 if pending and pending["deadline"] > time.monotonic() else 1
+                return 0 if pending and preview_remaining(pending) > 0 else 1
         except DisplayError as error:
             if error.code == "busy":
                 return 0
@@ -91,9 +99,12 @@ def run(display, args):
                 print(f"{issue['severity']} {issue['code']}: {issue['message']}")
         return 3 if any(issue["severity"] == "ERROR" for issue in report["issues"]) else 0
     elif args.mode:
-        display.begin(args.mode)
-        if not args.json:
+        token = display.begin(args.mode)
+        if args.json:
+            emit({"schema": SCHEMA, "ok": True, "token": token})
+        else:
             print("Preview active for 15 seconds. Run redshift-display --confirm to keep it.")
+        return 0
     elif args.confirm:
         display.confirm(args.transaction)
     elif args.restore or args.safe:

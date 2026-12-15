@@ -23,6 +23,7 @@ case "${SKIP_QUICKSHELL}" in
   true) true;;
   *)
     # Explicit per-component sync: never run destructive rsync --delete on the root ~/.config/quickshell
+    install_dir__sync dots/.config/quickshell/redshift-display "$XDG_CONFIG_HOME"/quickshell/redshift-display
     install_dir__sync dots/.config/quickshell/ii "$XDG_CONFIG_HOME"/quickshell/ii
     install_file dots/.config/quickshell/ui-switch.sh "$XDG_CONFIG_HOME"/quickshell/ui-switch.sh
     install_file dots/.config/quickshell/ui-switch.sh "$XDG_BIN_HOME"/ui-switch.sh
@@ -97,3 +98,4 @@ install_file "dots/.local/bin/redshift-store" "${XDG_BIN_HOME}"/redshift-store
 install_file "dots/.local/bin/redshift-doctor" "${XDG_BIN_HOME}"/redshift-doctor
 install_file "dots/.local/bin/redshift-ui-recover" "${XDG_BIN_HOME}"/redshift-ui-recover
 install_file "dots/.local/bin/redshift-guard" "${XDG_BIN_HOME}/redshift-guard"
+install_file "dots/.local/bin/redshift-display" "$XDG_BIN_HOME/redshift-display"

@@ -13,6 +13,9 @@ user_preferences:
   keybindings: "default" # default | vim
 patterns:
   # Always install these files
+  - from: "dots/.config/quickshell/redshift-display"
+    to: "$XDG_CONFIG_HOME/quickshell/redshift-display"
+    mode: "sync"
   - from: "dots/.config/quickshell/ii"
     to: "$XDG_CONFIG_HOME/quickshell/ii"
     mode: "sync"
@@ -45,6 +48,9 @@ patterns:
     mode: "hard"
   - from: "dots/.local/bin/redshift-guard"
     to: "$XDG_BIN_HOME/redshift-guard"
+    mode: "hard"
+  - from: "dots/.local/bin/redshift-display"
+    to: "$XDG_BIN_HOME/redshift-display"
     mode: "hard"
   - from: "dots/.local/bin/redshift-ui-recover"
     to: "$XDG_BIN_HOME/redshift-ui-recover"

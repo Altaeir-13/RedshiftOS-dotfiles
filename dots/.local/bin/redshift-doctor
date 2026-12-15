@@ -76,7 +76,7 @@ Uso: redshift-doctor [OPÇÕES] [COMANDO] [ALVO]
 
 Comandos CLI:
   --check [ALVO]       Executa verificações de integridade (padrão: all).
-                       Alvos suportados: all, guard, ui, caelestia, quickshell, packages, hyprland, store
+                       Alvos suportados: all, guard, ui, caelestia, quickshell, packages, hyprland, display, store
   --report             Gera relatório detalhado do ambiente e componentes.
   --repair [ALVO]      Recompila os pacotes oficiais do Redshift (caelestia, quickshell ou guard).
                        Exige confirmação interativa ou flag -y/--yes.
@@ -432,6 +432,30 @@ check_switch_readiness() {
 }
 
 # Check Hyprland configuration and render_power setting
+check_display() {
+    local display="$XDG_BIN_HOME/redshift-display" report entry version severity issue message
+    [[ -x "$display" ]] || display="$(command -v redshift-display || true)"
+    if [[ ! -x "$display" ]] || ! command -v python3 >/dev/null; then
+        record ERROR display "Redshift Display" "Executável ou Python ausente. Verifique a instalação."
+        return
+    fi
+    report="$("$display" --diagnose --json)" || true
+    if ! jq -e '.schema == 1 and (.issues | type == "array")' >/dev/null 2>&1 <<< "$report"; then
+        record ERROR display "Redshift Display" "O backend não conseguiu gerar o diagnóstico."
+        return
+    fi
+    version="$(jq -r '.version // empty' <<< "$report")"
+    if [[ -n "$version" ]]; then
+        record OK display "Hyprland (Redshift Display)" "$version"
+    fi
+    while IFS= read -r entry; do
+        severity="$(jq -r '.severity' <<< "$entry")"
+        issue="$(jq -r '.code' <<< "$entry")"
+        message="$(jq -r '.message' <<< "$entry")"
+        record "$severity" display "$issue" "$message"
+    done < <(jq -c '.issues[]' <<< "$report")
+}
+
 check_hyprland() {
     # 1. Static check for general.lua and render_power <= 4
     local gen_lua=""
@@ -777,7 +801,7 @@ while [[ $# -gt 0 ]]; do
             show_help
             exit 0
             ;;
-        caelestia|quickshell|packages|hyprland|store|ui|guard|all)
+        caelestia|quickshell|packages|hyprland|display|store|ui|guard|all)
             TARGET="$1"
             shift
             ;;
@@ -832,6 +856,9 @@ case "$TARGET" in
     hyprland)
         check_hyprland
         ;;
+    display)
+        check_display
+        ;;
     store)
         check_store_and_sync
         ;;
@@ -853,6 +880,7 @@ case "$TARGET" in
         check_scripts
         check_packages
         check_hyprland
+        check_display
         check_store_and_sync
         check_switch_readiness
         check_ui_recovery

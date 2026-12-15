@@ -1,11 +1,12 @@
 groups=(illogical-impulse)
 pkgname=illogical-impulse-python
 pkgver=1.1
-pkgrel=5
+pkgrel=6
 pkgdesc='Illogical Impulse Python Dependencies'
 arch=(any)
 license=(None)
 depends=(
+  python
   clang
   uv
   gtk4

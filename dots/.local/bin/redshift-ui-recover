@@ -820,6 +820,12 @@ recover_frontend() {
         fi
         return 0
     fi
+    # A modeset can briefly stall the renderer. Recheck IPC on the normal
+    # watchdog cadence before counting a crash while Display owns a preview.
+    if [[ "$mode" == automatic && -x "$XDG_BIN_HOME/redshift-display" ]] &&
+        "$XDG_BIN_HOME/redshift-display" --transitioning >/dev/null 2>&1; then
+        return 0
+    fi
     if [[ "$(is_backoff_active)" == true ]]; then
         [[ "$mode" == automatic ]] || echo "Recuperação em pausa. Use redshift-ui-recover --restart após o diagnóstico." >&2
         return 1

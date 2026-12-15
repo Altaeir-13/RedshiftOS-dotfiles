@@ -46,7 +46,7 @@ function delete_targets(){
   local targets=()
   readarray -t targets < "$listfile"
   for path in "${targets[@]}"; do
-    if [[ ! -e "$path" ]]; then
+    if [[ ! -e "$path" && ! -L "$path" ]]; then
       printf "${STY_YELLOW}Target \"$path\" inexists, skipping...${STY_RST}\n"
       continue
     elif [[ "$path" == "$HOME"* ]]; then

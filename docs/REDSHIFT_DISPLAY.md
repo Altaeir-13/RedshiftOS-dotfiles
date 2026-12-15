@@ -108,6 +108,7 @@ Se a sessão não aparecer na listagem, veja o log do Hyprland ou inicie uma ses
 - O compositor renderiza o espelho a partir da fonte. Diferenças de proporção podem produzir faixas ou distorção. Uma tela 4K espelhando uma fonte 1080p continua limitada ao conteúdo renderizado em 1080p. Cada destino usa os modos e frequências que seu driver aceita. [Modos de monitor no Hyprland](https://wiki.hypr.land/configuring/core/monitors/modes/)
 - GPU, driver, firmware do dock, MST, largura de banda, HDR, VRR e treinamento do link podem limitar modos aceitos. A validação confirma o estado relatado pelo compositor. A identidade de dois monitores sem número de série pode depender do conector. Um evento de hotplug pode chegar antes de o driver publicar todos os modos.
 - Se outro gerenciador de telas mantiver uma regra concorrente pelo protocolo de gerenciamento de saídas Wayland, o Hyprland pode priorizá-la. O backend reverte se a geometria observada divergir. Encerre o gerenciador concorrente antes de repetir a operação.
+- O backend headless do Hyprland 0.57.2 não reativou uma saída headless previamente desativada no teste. A transação reverteu. As duas saídas Wayland virtuais aceitaram as transições.
 - No fallback Fuzzel, linhas indisponíveis são identificadas e recusadas pelo backend. A confirmação informa o tempo disponível ao abrir e fecha quando expira. O painel nativo exibe a contagem regressiva em tempo real.
 - Um monitor desligado por falha física, todos os cabos desconectados ou uma GPU sem saídas operacionais exigem recuperação da conexão. O atalho e o comando `--safe` operam nas saídas que o Hyprland ainda consegue acessar.
 
@@ -123,3 +124,5 @@ Medição no EndeavourOS com Intel Core i5-1335U, Hyprland 0.57.2 e Quickshell 0
 Na amostra, a latência excedeu a meta preliminar de 200 ms. A CPU é a do processo do frontend em janelas de 12 segundos e o RSS compara o estado ocioso antes da primeira abertura com o estado após os ciclos. Uma variação negativa de RSS reflete a medição do processo, incluindo o alocador e caches. Os números têm validade para o ambiente ensaiado.
 
 O teste aninhado também exercitou os quatro modos, confirmação, reload durante a prévia, Enter, Esc, timeout sem frontend e recuperação após remoção da última saída externa virtual. A combinação global injetada por teclado virtual não foi reproduzida nesse ambiente. Os testes automatizados cobrem o registro do atalho e o despacho repetido com IPC simulado. A validação física ainda depende de GPUs, docks, monitores, teclados e taxas de atualização reais.
+
+Uma VM Arch Linux com Hyprland 0.57.2 aninhado em KWin confirmou os quatro modos, a abertura do painel end-4 sem Caelestia e a recuperação após remover a única saída externa virtual.

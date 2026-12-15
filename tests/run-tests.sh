@@ -2887,6 +2887,10 @@ done
     grep -Fq 'hl.bind("CTRL + SUPER + P", hl.dsp.global("quickshell:panelFamilyCycle")' "$binds" || exit 5
     grep -Fq 'hl.bind("SUPER + SHIFT + P", hl.dsp.exec_cmd("playerctl play-pause")' "$binds" || exit 6
     lua "$REPO_ROOT/tests/fixtures/display-shortcuts.lua" "${binds%/*}/redshift-display.lua" || exit 7
+    for super_key in SUPER_L SUPER_R; do
+        fallback_bind="$(printf 'hl.bind("%s", hl.dsp.exec_cmd(qsIsAlive .. " || pkill fuzzel || fuzzel"), { release = true })' "$super_key")"
+        grep -Fq "$fallback_bind" "$binds" || exit 8
+    done
 ) && pass "Display: atalho cancela a busca do end-4 e preserva mídia, janela fixa e família de painéis" \
   || fail "Display: colisão ou regressão nos atalhos"
 

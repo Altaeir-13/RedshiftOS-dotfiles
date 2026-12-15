@@ -9,7 +9,7 @@ Use **Super + P** para abrir a projeção na tela com foco. Pressione novamente 
 | Estender | `extend` | Cria áreas independentes em todas as saídas elegíveis. |
 | Segunda tela somente | `external` | Verifica os destinos externos antes de desligar a principal. |
 
-No end-4, o atalho cancela a busca que seria aberta ao soltar Super, deixando o teclado disponível para o painel de projeção. Um toque em Super continua abrindo a busca.
+No end-4, o atalho cancela a busca que seria aberta ao soltar Super, deixando o teclado disponível para o painel de projeção. Um toque em Super continua abrindo a busca. Com o Quickshell indisponível, o Fuzzel comum abre ao soltar Super isoladamente. Super + P abre o seletor de projeção.
 
 **Super + Ctrl + Shift + P** recupera uma saída, inclusive com o Quickshell indisponível. **Super + Alt + P** fixa a janela atual. **Super + Shift + P** controla a reprodução de mídia e **Super + Ctrl + P** alterna as famílias de painéis no end-4.
 

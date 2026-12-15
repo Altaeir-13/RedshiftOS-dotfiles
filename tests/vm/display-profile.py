@@ -219,6 +219,11 @@ def shell(lab, frontend):
         theme = Path(os.environ["XDG_CONFIG_HOME"]) / "projection-colors.json"
         if not theme.exists():
             theme.write_text('{"surface_container":"#20303f"}')
+    else:
+        theme = Path.home() / ".local/state/caelestia/scheme.json"
+        theme.parent.mkdir(parents=True, exist_ok=True)
+        if not theme.exists():
+            theme.write_text('{"name":"test","flavour":"test","mode":"dark","colours":{"surfaceContainer":"20303f"}}')
     with (lab / f"{frontend}.log").open("a") as sink:
         process = subprocess.Popen(["qs", "-c", frontend], stdout=sink, stderr=sink)
         try:

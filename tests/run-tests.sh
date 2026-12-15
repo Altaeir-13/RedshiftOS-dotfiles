@@ -1652,7 +1652,7 @@ else
     fail "Autoteste headless (redshift-store --mock --self-test) falhou"
 fi
 
-if unittest_out="$(QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s "${REPO_ROOT}/tests" -p "test_redshift_store.py" 2>&1)"; then
+if unittest_out="$(QT_QPA_PLATFORM=offscreen REDSHIFT_PACMAN_LOCK_PATH="$TEST_ROOT/store-db.lck" python3 -m unittest discover -s "${REPO_ROOT}/tests" -p "test_redshift_store.py" 2>&1)"; then
     pass "Suíte de testes unitários Python e integração QML (test_redshift_store.py) aprovada"
 else
     printf "%s\n" "$unittest_out" >&2
@@ -2815,6 +2815,77 @@ EOF
     echo "$doc_out" | grep -Fq '"status": "ok"' || exit 2
 ) && pass "Redshift Doctor: Diagnóstico de integridade da UI (--check ui) executado com sucesso" \
   || fail "Redshift Doctor: Falha no diagnóstico de integridade da UI (--check ui)"
+
+printf "\n${CLR_CYAN}=== Redshift Display ===${CLR_RST}\n"
+
+if display_tests="$(python3 -B -m unittest discover -s "${REPO_ROOT}/tests" -p test_redshift_display.py 2>&1)"; then
+    pass "Display: transações, projeção, recuperação e seleção com IPC simulado"
+else
+    printf '%s\n' "$display_tests" >&2
+    fail "Display: suíte de IPC simulado"
+fi
+
+for display_profile in minimal hybrid complete; do
+    (
+        set -e
+        sb="$(create_sandbox "display-$display_profile")"
+        export HOME="$sb/home" PATH="$sb/bin:$PATH" MOCK_STATE_DIR="$sb/mock-state"
+        export XDG_CONFIG_HOME="$HOME/.config" XDG_BIN_HOME="$HOME/bin"
+        export XDG_DATA_HOME="$HOME/data" XDG_STATE_HOME="$HOME/state" XDG_CACHE_HOME="$HOME/cache"
+        export CAELESTIA_QML_PATH="$sb/qml"
+        cat > "$sb/bin/sudo" <<'EOF'
+#!/bin/bash
+case "$*" in
+    true) exit 0 ;;
+    *) exit 1 ;;
+esac
+EOF
+        chmod +x "$sb/bin/sudo"
+        state="$XDG_STATE_HOME/redshift/display/confirmed.json"
+        prefs="$XDG_CONFIG_HOME/redshift/display/preferences.json"
+        monitor="$XDG_CONFIG_HOME/hypr/monitors.lua"
+        filelist="$XDG_CONFIG_HOME/illogical-impulse/installed_listfile"
+        ./setup install-files --profile "$display_profile" --dry-run -f >/dev/null || exit 1
+        [[ -z "$(find "$HOME" -mindepth 1 -print -quit)" ]] || exit 2
+        ./setup install --profile "$display_profile" --skip-alldeps --skip-allsetups --skip-allgreeting -f >/dev/null || exit 3
+        [[ -x "$XDG_BIN_HOME/redshift-display" ]] || exit 4
+        "$XDG_BIN_HOME/redshift-display" --help >/dev/null || exit 5
+        qs_dir="$XDG_CONFIG_HOME/quickshell"
+        [[ -f "$qs_dir/ii/redshiftDisplay/ProjectionPanel.qml" ]] || exit 6
+        if [[ "$display_profile" == minimal ]]; then
+            [[ ! -e "$qs_dir/caelestia-hybrid/shell.qml" ]] || exit 7
+        else
+            [[ -f "$qs_dir/caelestia-hybrid/redshiftDisplay/ProjectionPanel.qml" ]] || exit 8
+        fi
+        mkdir -p "$(dirname "$prefs")" "$(dirname "$state")"
+        printf '{"schema":1,"primary":"DP-2"}\n' > "$prefs"
+        printf 'confirmed display data\n' > "$state"
+        printf 'hl.monitor({output="DP-2", position="0x0"})\n' > "$monitor"
+        ./setup install-files --profile "$display_profile" --exp-files -f >/dev/null || exit 9
+        grep -Fxq "$XDG_BIN_HOME/redshift-display" "$filelist" || exit 10
+        grep -Fxq "$XDG_DATA_HOME/redshift-os/display/cli.py" "$filelist" || exit 11
+        grep -Fxq "$qs_dir/ii/redshiftDisplay" "$filelist" || exit 12
+        grep -Fxq '{"schema":1,"primary":"DP-2"}' "$prefs" || exit 13
+        grep -Fxq 'confirmed display data' "$state" || exit 14
+        grep -Fxq 'hl.monitor({output="DP-2", position="0x0"})' "$monitor" || exit 15
+        backup="$(cat "$XDG_STATE_HOME/illogical-impulse/latest_backup_dir")"
+        [[ -f "$backup/.local/bin/redshift-display" ]] || exit 16
+        ./setup uninstall --dry-run -f >/dev/null || exit 17
+        [[ -x "$XDG_BIN_HOME/redshift-display" && -f "$prefs" ]] || exit 18
+    ) && pass "Display: instalação, atualização, backup e dry-run no perfil $display_profile" \
+      || fail "Display: instalação ou atualização no perfil $display_profile" "Código da etapa: $?"
+done
+
+(
+    binds="$REPO_ROOT/dots/.config/hypr/hyprland/keybinds.lua"
+    [[ "$(grep -Fc 'hl.bind("SUPER + P",' "$binds")" == 1 ]] || exit 1
+    grep -Fq 'hl.bind("SUPER + P", hl.dsp.exec_cmd(display .. " --cycle")' "$binds" || exit 2
+    grep -Fq 'hl.bind("SUPER + ALT + P", hl.dsp.window.pin()' "$binds" || exit 3
+    grep -Fq 'hl.bind("SUPER + CTRL + SHIFT + P", hl.dsp.exec_cmd(display .. " --safe")' "$binds" || exit 4
+    grep -Fq 'hl.bind("CTRL + SUPER + P", hl.dsp.global("quickshell:panelFamilyCycle")' "$binds" || exit 5
+    grep -Fq 'hl.bind("SUPER + SHIFT + P", hl.dsp.exec_cmd("playerctl play-pause")' "$binds" || exit 6
+) && pass "Display: atalhos reservados, mídia, janela fixa e família de painéis" \
+  || fail "Display: colisão ou regressão nos atalhos"
 
 printf "\n=============================================================================\n"
 printf "Resumo dos Testes: ${CLR_GREEN}%d aprovados${CLR_RST}, ${CLR_RED}%d falharam${CLR_RST} (total: %d)\n" \

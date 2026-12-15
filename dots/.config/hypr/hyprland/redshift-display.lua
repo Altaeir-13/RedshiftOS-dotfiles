@@ -138,7 +138,7 @@ local function overlay_rules(path)
 end
 
 local command = [["${XDG_BIN_HOME:-$HOME/.local/bin}/redshift-display" --event ]]
-local debounce
+local debounce, deadline_timer, runtime_dir
 local reload_queued = false
 
 local function schedule(reload)
@@ -156,7 +156,19 @@ local function schedule(reload)
 end
 
 function display.arm(timeout)
-    hl.timer(function() hl.exec_cmd(command .. "deadline") end, { timeout = timeout, type = "oneshot" })
+    if deadline_timer then
+        deadline_timer:set_timeout(timeout)
+        return
+    end
+    deadline_timer = hl.timer(function()
+        deadline_timer = nil
+        if not runtime_dir then return end
+        local pending = io.open(runtime_dir .. "/pending.json", "r")
+        if pending then
+            pending:close()
+            hl.exec_cmd(command .. "deadline")
+        end
+    end, { timeout = timeout, type = "oneshot" })
 end
 
 function display.setup()
@@ -166,7 +178,8 @@ function display.setup()
     local runtime = os.getenv("XDG_RUNTIME_DIR")
     local instance = os.getenv("HYPRLAND_INSTANCE_SIGNATURE")
     if runtime and runtime:sub(1, 1) == "/" and instance and instance:match("^[%w_.%-]+$") then
-        local rules = overlay_rules(runtime .. "/redshift-display/" .. instance .. "/rules.tsv")
+        runtime_dir = runtime .. "/redshift-display/" .. instance
+        local rules = overlay_rules(runtime_dir .. "/rules.tsv")
         if rules then display.apply(rules) end
     end
 

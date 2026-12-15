@@ -313,6 +313,13 @@ Scope {
                 case Qt.Key_Backtab:
                     root.advance(-1);
                     break;
+                case Qt.Key_P:
+                    // A layer with exclusive keyboard focus can receive the
+                    // chord directly instead of through the compositor bind.
+                    if (event.modifiers !== Qt.MetaModifier)
+                        return;
+                    root.advance(1);
+                    break;
                 case Qt.Key_Down:
                 case Qt.Key_Right:
                 case Qt.Key_Tab:

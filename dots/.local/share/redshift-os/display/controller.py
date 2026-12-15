@@ -78,8 +78,14 @@ class Display:
             if not remaining or pending["connections"] != connections(monitors):
                 issues.append({"severity": "ERROR", "code": "transaction", "message": "Interrupted display preview."})
             elif diagnose:
-                severity = "WARN" if self.paths.worker(preview["token"]).exists() else "ERROR"
-                issues.append({"severity": severity, "code": "preview", "message": "A display preview is pending."})
+                try:
+                    armed = Signal.send(self.paths.worker(preview["token"]), None)
+                except OSError:
+                    armed = False
+                if armed:
+                    issues.append({"severity": "WARN", "code": "preview", "message": "A display preview is pending."})
+                else:
+                    issues.append({"severity": "ERROR", "code": "transaction", "message": "The rollback worker is not running."})
         if diagnose:
             if not independent(monitors):
                 issues.append({"severity": "ERROR", "code": "topology", "message": "No usable independent output."})

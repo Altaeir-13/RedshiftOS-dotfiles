@@ -217,7 +217,8 @@ class Signal:
             info = os.fstat(fd)
             if not stat.S_ISFIFO(info.st_mode) or info.st_uid != os.getuid():
                 return False
-            os.write(fd, (message + "\n").encode("ascii"))
+            if message is not None:
+                os.write(fd, (message + "\n").encode("ascii"))
             return True
         except BrokenPipeError:
             return False

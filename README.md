@@ -55,7 +55,7 @@ A alternância entre as duas interfaces ocorre em **tempo de execução com um �
 - 🔒 **Dispatcher Inteligente de Bloqueio (`rice-lock`):** Gerencia a tela de bloqueio respeitando preferências locais (`hyprlock` nativo com o emblema Redshift OS centralizado ou lockers integrados do Quickshell).
 - ⌨️ **Layout de Teclado `us` / `br`:** Alternância rápida entre teclados com atalhos de brilho e áudio unificados.
 - 🛍️ **Redshift Store Nativa:** Central de aplicativos em Qt6/QML integrada nativamente ao Arch Linux (`pacman`, `yay`, AUR e AppStream), com atualização reativa aos 49 tokens Material You do sistema e guardrails de segurança avançados.
-- 🖥️ **Redshift Display:** Super + P abre o painel de projeção nos dois frontends, com prévia de 15 segundos e recuperação de vídeo após desconexão. [Modos, preferências e resgate](./docs/REDSHIFT_DISPLAY.md).
+- 🖥️ **Redshift Display:** Super + P abre o painel de projeção nos dois frontends, com prévia de 15 segundos e recuperação de vídeo após desconexão. [Modos, preferências e resgate](./docs/REDSHIFT_DISPLAY.md) · [Medições e validação](./docs/REDSHIFT_DISPLAY.md#validação-de-desempenho).
 - 🛡️ **Redshift Guard 2.0:** Sistema inteligente de supervisão contínua e recuperação da interface gráfica em 4 níveis (`redshift-ui-recover`), com atalhos de emergência no teclado (`Super + Ctrl + Shift + B` e `Ctrl + Super + R`), entrada de menu no launcher, serviço watchdog no systemd de usuário, recuperação de wallpaper/temas sem reiniciar aplicações e guia de resgate via TTY.
 - 📦 **Perfis Declarativos de Instalação:** Instale exatamente o que precisa através dos perfis `minimal`, `hybrid` ou `complete` (todos integrando a Redshift Store e o UI Recovery).
 

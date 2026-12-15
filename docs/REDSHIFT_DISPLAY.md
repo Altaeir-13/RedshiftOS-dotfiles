@@ -59,7 +59,7 @@ redshift-doctor --check display
 redshift-doctor --check display --json
 ```
 
-`--mode` abre uma prévia de 15 segundos, inclusive quando acionado pelo terminal. Use `--confirm` dentro dessa janela para gravar a configuração. `--restore` reverte uma prévia ou, fora dela, reaplica a última projeção confirmada compatível com os conectores presentes. `--safe` garante uma saída independente disponível e suspende a reaplicação automática na sessão atual. Uma nova confirmação ou uma restauração explícita encerra essa suspensão. Ao desconectar o último destino de **Segunda tela somente**, o backend recupera uma saída e evita trocar para a tela externa automaticamente na mesma sessão.
+`--mode` abre uma prévia de 15 segundos, inclusive quando acionado pelo terminal. Use `--confirm` dentro dessa janela para gravar a configuração. O prazo inclui o tempo em suspensão. `--restore` reverte uma prévia ou, fora dela, reaplica a última projeção confirmada da sessão quando compatível com os conectores presentes. `--safe` garante uma saída independente disponível e suspende a reaplicação automática na sessão atual. Uma nova confirmação ou uma restauração explícita encerra essa suspensão. Ao desconectar o último destino de **Segunda tela somente**, o backend recupera uma saída e evita trocar para a tela externa automaticamente na mesma sessão.
 
 | Saída | Significado |
 | --- | --- |
@@ -94,11 +94,11 @@ Se a sessão não aparecer na listagem, veja o log do Hyprland ou inicie uma ses
 
 ## Arquitetura
 
-1. O atalho global chama o dispatcher `redshift-display --cycle`. O dispatcher verifica a política do perfil, o frontend indicado no estado do UI Switch e a resposta do endpoint `redshiftDisplay` no Quickshell. Um lock de seletor coordena o IPC e o fallback Fuzzel.
-2. O painel QML compartilhado recebe tokens, fontes e Material Symbols do frontend ativo. É carregado ao abrir. O processo temporário de observação entrega JSON ao painel e sai ao fechar. A interface mantém uma única superfície, com atualização de tela quando a superfície original deixa de existir.
+1. O atalho global chama `redshift-display --cycle`. O launcher leve consulta a política do perfil e a seleção do UI Switch. A instância existente do Quickshell responde por um socket local com a assinatura do Hyprland no caminho. O IPC `redshiftDisplay` do Quickshell e o Fuzzel continuam disponíveis como fallback. Um lock da sessão coordena as tentativas e o Fuzzel.
+2. O painel QML compartilhado recebe tokens, fontes e Material Symbols do frontend ativo. O observador adquire o lock de apresentação e libera a abertura antes de consultar a topologia. As opções ficam desabilitadas até receber o primeiro estado JSON válido. O observador acompanha os eventos e sai após o fechamento. O painel mantém uma superfície e a transfere se a tela de origem desaparecer.
 3. Sob um lock por instância, o backend usa `hyprctl -j monitors all` para distinguir saídas ativas de conectadas e desativadas. A API Lua do Hyprland aplica as regras via `hyprctl eval`. O backend confirma a geometria, o espelhamento e o estado de energia no compositor antes de remover saídas excedentes.
-4. O backend guarda o estado anterior em `$XDG_RUNTIME_DIR/redshift-display/<instância>/pending.json` e arma um processo temporário e independente. O processo aguarda o prazo ou mudanças de topologia. Se houver desconexão, recupera uma saída disponível quando a configuração anterior deixou de ser aplicável. O Lua do compositor também agenda uma verificação de prazo, independente do painel.
-5. O backend só grava `${XDG_STATE_HOME:-$HOME/.local/state}/redshift/display/confirmed.json` após confirmação e validação. A gravação é atômica, com acesso restrito. O módulo Lua valida o overlay da sessão antes de reaplicá-lo durante reload. No próximo login, os eventos do compositor iniciam a reaplicação do estado confirmado. O backend combina os ajustes de projeção com os atributos das regras originais carregadas pelo Hyprland.
+4. O backend guarda o estado anterior em `$XDG_RUNTIME_DIR/redshift-display/<instância>/pending.json` e arma um processo temporário independente do QML. No Linux, o prazo usa `CLOCK_BOOTTIME` e, quando disponível na versão do Python, `timerfd`. Em hotplug, o rollback restaura as saídas anteriores que ainda correspondem à mesma identidade. Se nenhuma delas for utilizável, tenta uma topologia segura. O compositor mantém uma verificação de reserva e a rearma após reload quando a prévia continua válida. Se encontrar uma prévia abandonada, reverte.
+5. O backend só grava `${XDG_STATE_HOME:-$HOME/.local/state}/redshift/display/confirmed.json` após confirmação e validação. A escrita atômica e restrita grava o layout e o token confirmado juntos. Assim, uma interrupção após a gravação pode concluir a confirmação sem reverter o vídeo. Cada compositor mantém sua própria referência em runtime. O próximo login carrega a última confirmação persistida. No reload, o Lua valida as regras do overlay contra os monitores em uso e preserva os atributos das regras originais carregadas pelo Hyprland.
 6. Os eventos de monitor e reload do Hyprland são agrupados antes de disparar uma verificação. Durante o painel ou a confirmação, o backend usa também eventos DRM quando disponíveis para detectar saídas inicialmente desativadas. A recuperação continua ativa pelo compositor mesmo quando o painel fecha. O Guard mantém a supervisão existente e adia a contagem de falhas de IPC de frontend durante uma transição de tela.
 
 [Monitores, modos e propriedades no Hyprland](https://wiki.hypr.land/configuring/core/monitors/) · [IPC e eventos](https://wiki.hypr.land/ipc/) · [Hyprctl e Lua](https://wiki.hypr.land/configuring/core/advanced-configuration/using-hyprctl/)
@@ -108,21 +108,82 @@ Se a sessão não aparecer na listagem, veja o log do Hyprland ou inicie uma ses
 - O compositor renderiza o espelho a partir da fonte. Diferenças de proporção podem produzir faixas ou distorção. Uma tela 4K espelhando uma fonte 1080p continua limitada ao conteúdo renderizado em 1080p. Cada destino usa os modos e frequências que seu driver aceita. [Modos de monitor no Hyprland](https://wiki.hypr.land/configuring/core/monitors/modes/)
 - GPU, driver, firmware do dock, MST, largura de banda, HDR, VRR e treinamento do link podem limitar modos aceitos. A validação confirma o estado relatado pelo compositor. A identidade de dois monitores sem número de série pode depender do conector. Um evento de hotplug pode chegar antes de o driver publicar todos os modos.
 - Se outro gerenciador de telas mantiver uma regra concorrente pelo protocolo de gerenciamento de saídas Wayland, o Hyprland pode priorizá-la. O backend reverte se a geometria observada divergir. Encerre o gerenciador concorrente antes de repetir a operação.
-- O backend headless do Hyprland 0.57.2 não reativou uma saída headless previamente desativada no teste. A transação reverteu. As duas saídas Wayland virtuais aceitaram as transições.
+- A falha de reativação headless observada no primeiro ensaio ficou sem reprodução no Hyprland 0.57.2 com Aquamarine 0.16.0. Em KWin virtual, `hl.monitor()` reativou uma saída headless e uma saída Wayland com as formas mínima e explícita da regra, com o Redshift Display ausente desse ensaio. Com o backend instalado e a saída headless autorizada em `allow_virtual`, a sequência `internal → external → mirror → extend → internal → external` funcionou. A origem da falha anterior permanece indeterminada.
 - No fallback Fuzzel, linhas indisponíveis são identificadas e recusadas pelo backend. A confirmação informa o tempo disponível ao abrir e fecha quando expira. O painel nativo exibe a contagem regressiva em tempo real.
 - Um monitor desligado por falha física, todos os cabos desconectados ou uma GPU sem saídas operacionais exigem recuperação da conexão. O atalho e o comando `--safe` operam nas saídas que o Hyprland ainda consegue acessar.
 
+## Roteiro para validação física
+
+Execute cada linha nos dois frontends onde houver suporte. Em cada topologia, confirme os quatro modos e a navegação por teclado, repita a recuperação com o Quickshell encerrado e confira se geometria, escala, rotação e taxa de atualização reaparecem depois de reload e novo login. Registre modelo da GPU e dos monitores, versão do driver e do Hyprland, cabo ou dock, comandos executados e o resultado observado na tela.
+
+| Ambiente físico | Cobertura principal | Resultado físico |
+| --- | --- | --- |
+| Intel iGPU, painel eDP e HDMI | Segunda tela somente, remover o HDMI durante a confirmação e após confirmar, recuperar o eDP | Pendente |
+| AMD Radeon, DisplayPort e HDMI | Duplicar e estender com resoluções e frequências diferentes, replug e DPMS | Pendente |
+| NVIDIA com DRM/KMS, DisplayPort e HDMI | Reativar saída, validar taxas e verificar espelhamento com proporções distintas | Pendente |
+| Notebook com GPUs híbridas e USB-C DP Alt Mode | Alternar entre telas ligadas a GPUs diferentes e suspender durante a prévia | Pendente |
+| Dock USB-C/Thunderbolt com MST e duas saídas | Desacoplar e reacoplar o dock nos quatro modos, testar retorno depois de suspensão | Pendente |
+| Dois monitores com escalas distintas e uma tela rotacionada | Verificar limites do layout, cursores, janelas e leitura da confirmação | Pendente |
+
+Os ensaios atuais usam saídas virtuais. A VM Arch Linux do primeiro ensaio validou quatro modos, end-4 sem Caelestia e recuperação após remoção da saída externa virtual. O laboratório atual também confirmou os dois adaptadores, mudança de cores Material You com o painel aberto, Enter e Esc, alternância com prévia pendente, reload e desconexão virtual. O Hyprland registrou os atalhos globais do repositório. O teclado virtual do laboratório entregou as teclas de navegação e confirmação ao painel. As combinações globais com Super ainda precisam ser acionadas em um teclado físico.
+
 ## Validação de desempenho
 
-Medição no EndeavourOS com Intel Core i5-1335U, Hyprland 0.57.2 e Quickshell 0.3.2. Os adaptadores dos dois frontends rodaram em um Hyprland aninhado com duas saídas Wayland virtuais. Foram feitas duas aberturas de aquecimento e 20 medições por frontend, do início do dispatcher até o registro da superfície pelo Hyprland. O ensaio ocorreu com a suíte e a preparação da VM em execução. Não houve negociação de sinal físico.
+O ensaio comparativo usou EndeavourOS no Intel Core i5-1335U, KWin 6.8.4 virtual, Hyprland 0.57.2 aninhado com duas saídas Wayland e Quickshell 0.3.2 com os adaptadores QML dos dois frontends. Cada versão teve 3 aberturas com um processo novo do Quickshell, 2 de aquecimento e 100 aberturas aquecidas por frontend. Na série fria, o teste já aguardava a publicação do endpoint pelo Quickshell. O p95 e p99 dessa série são interpolações de três amostras.
 
-| Adaptador | Latência mediana | Latência p95 | CPU ociosa antes/depois | Variação de RSS ao fechar |
-| --- | ---: | ---: | ---: | ---: |
-| end-4 | 638 ms | 688 ms | 0,00% / 0,00% | +0,45 MiB |
-| Caelestia Hybrid | 651 ms | 711 ms | 0,00% / 0,00% | −2,22 MiB |
+O cronômetro começa ao acionar pelo IPC do Hyprland a mesma ação que despacha `redshift-display --cycle`. O laboratório registra separadamente o evento de camada `openlayer` e o primeiro `frameSwapped` do QML com o painel visível. Esse último evento indica o primeiro frame entregue pelo cliente ao pipeline gráfico. A medição não inclui a negociação de sinal de vídeo nem a latência até os pixels de um monitor físico.
 
-Na amostra, a latência excedeu a meta preliminar de 200 ms. A CPU é a do processo do frontend em janelas de 12 segundos e o RSS compara o estado ocioso antes da primeira abertura com o estado após os ciclos. Uma variação negativa de RSS reflete a medição do processo, incluindo o alocador e caches. Os números têm validade para o ambiente ensaiado.
+| Frontend e série | Primeiro frame antes, p50 / p95 / p99 | Primeiro frame depois, p50 / p95 / p99 |
+| --- | ---: | ---: |
+| end-4, aquecida | 649 / 693 / 718 ms | 223 / 265 / 278 ms |
+| Caelestia Hybrid, aquecida | 626 / 685 / 717 ms | 250 / 285 / 302 ms |
+| end-4, fria | 718 / 832 / 842 ms | 335 / 567 / 587 ms |
+| Caelestia Hybrid, fria | 693 / 731 / 735 ms | 366 / 377 / 378 ms |
 
-O teste aninhado também exercitou os quatro modos, confirmação, reload durante a prévia, Enter, Esc, timeout sem frontend e recuperação após remoção da última saída externa virtual. A combinação global injetada por teclado virtual não foi reproduzida nesse ambiente. Os testes automatizados cobrem o registro do atalho e o despacho repetido com IPC simulado. A validação física ainda depende de GPUs, docks, monitores, teclados e taxas de atualização reais.
+Medianas das etapas em aberturas aquecidas. Os valores não são aditivos porque algumas etapas ocorrem em paralelo e as medianas foram calculadas separadamente.
 
-Uma VM Arch Linux com Hyprland 0.57.2 aninhado em KWin confirmou os quatro modos, a abertura do painel end-4 sem Caelestia e a recuperação após remover a única saída externa virtual.
+| Etapa | end-4, antes → depois | Caelestia Hybrid, antes → depois |
+| --- | ---: | ---: |
+| Evento no compositor até iniciar o launcher | 25,5 → 23,8 ms | 24,4 → 25,3 ms |
+| Launcher Bash até executar o Python | 0,39 → 0,37 ms | 0,37 → 0,42 ms |
+| Iniciar o interpretador do dispatcher | 41,6 → 32,5 ms | 39,6 → 35,6 ms |
+| Importar módulos do dispatcher | 163,2 → 17,9 ms | 152,1 → 19,7 ms |
+| Identificar a instância Hyprland | 0,24 → 0,07 ms | 0,22 → 0,07 ms |
+| Ler a preferência de frontend | 0,22 → 0,13 ms | 0,21 → 0,14 ms |
+| Preparar e adquirir o lock de despacho | 0,22 → 0,26 ms | 0,21 → 0,26 ms |
+| IPC do dispatcher com o frontend | 85,5 → 10,9 ms | 81,6 → 17,2 ms |
+| Instanciar o painel QML | 9 → 10 ms | 14 → 16 ms |
+| Iniciar o observador e liberar a apresentação | 251 → 59 ms | 237 → 64 ms |
+| Iniciar o observador completo | 235 → 193 ms | 221 → 202 ms |
+| Consultar monitores | 13,9 → 13,3 ms | 12,7 → 14,3 ms |
+| Acionamento até receber a topologia inicial | 592 → 311 ms | 562 → 337 ms |
+| Acionamento até o registro da camada | 647 → 227 ms | 623 → 251 ms |
+| Painel visível no QML até o primeiro frame | 57 → 60 ms | 59 → 67 ms |
+
+O principal custo anterior era carregar os módulos transacionais no dispatcher e de novo no observador. O IPC original executava o cliente `qs` e normalmente concluía em menos de 90 ms. Nenhuma amostra esgotou o timeout de 450 ms. O socket local mantém 450 ms para o diálogo com cada candidato e preserva a rota de fallback. O backend continua consultando o compositor ao aplicar ou confirmar uma projeção.
+
+O p95 aquecido ficou abaixo de 300 ms nos dois frontends. As medianas ainda excederam 200 ms. A inicialização dos dois processos a cada abertura, a obtenção do lock de apresentação e a entrega dos frames através do compositor aninhado explicam a diferença observada. O estado de monitor pode chegar depois do primeiro frame, período em que a interface mantém as opções desabilitadas.
+
+| Ambiente | CPU ociosa, início → depois | RSS, início → depois | PSS, início → depois |
+| --- | ---: | ---: | ---: |
+| end-4 anterior | 0,00% → 0,00% | 319,30 → 316,27 MiB | 133,71 → 130,68 MiB |
+| end-4 atual | 0,00% → 0,00% | 315,48 → 318,82 MiB | 116,57 → 120,11 MiB |
+| Caelestia Hybrid anterior | 0,00% → 0,00% | 363,02 → 362,45 MiB | 168,81 → 168,24 MiB |
+| Caelestia Hybrid atual | 0,00% → 0,00% | 356,40 → 356,01 MiB | 144,04 → 143,65 MiB |
+
+CPU é o tempo de processo observado em duas janelas de 12 segundos por ensaio. RSS e PSS vêm de `/proc/<pid>/smaps_rollup` com o painel fechado. O maior crescimento de RSS dentro de uma série atual foi de 3,35 MiB. A inspeção encontrou zero processos filhos do Redshift Display nas janelas ociosas atuais dos dois adaptadores. O RSS pode incluir páginas compartilhadas e caches do Qt.
+
+Para repetir os ensaios em uma sessão isolada, use um ambiente com KWin, Hyprland, Quickshell, `jq`, `wtype` e o plugin QML do Caelestia instalado. O teste de cor usa também `grim`. O diretório informado recebe os arquivos JSONL e os logs.
+
+```bash
+dbus-run-session -- tests/vm/display-profile.sh /tmp/display-profile
+DISPLAY_LAB_MODE=interaction dbus-run-session -- tests/vm/display-profile.sh /tmp/display-interaction
+DISPLAY_LAB_MODE=headless dbus-run-session -- tests/vm/display-profile.sh /tmp/display-headless
+DISPLAY_LAB_MODE=headless-integration dbus-run-session -- tests/vm/display-profile.sh /tmp/display-headless-integration
+```
+
+## Revisão de segurança e recuperação
+
+A revisão acompanhou os argumentos tipados do painel até a geração das regras Lua e os arquivos XDG. Verificou aquisição e liberação de locks, tokens vencidos ou de outra prévia, concorrência entre confirmação e hotplug, validação de conectores, sinais, perda do frontend, perda do worker e falhas de persistência. As transações usam lock exclusivo por sessão. O gravador de confirmações sempre adquire o lock exclusivo do arquivo de estado comum após o lock da sessão. O rollback recupera as regras sobreviventes antes de encerrar uma confirmação interrompida.
+
+Os testes incluem encerramento do backend após a alteração no compositor simulado, perda do worker, disputa entre confirmação e desconexão, prazo vencido no relógio de boot, falha de escrita local depois de uma confirmação persistida e isolamento de sessões com nomes de conectores idênticos. A suspensão física consta no roteiro de hardware. A revisão defensiva do código não encontrou um caminho de injeção de Lua ou de comandos na superfície examinada.

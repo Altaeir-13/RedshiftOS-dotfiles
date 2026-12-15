@@ -2881,12 +2881,13 @@ done
 (
     binds="$REPO_ROOT/dots/.config/hypr/hyprland/keybinds.lua"
     [[ "$(grep -Fc 'hl.bind("SUPER + P",' "$binds")" == 1 ]] || exit 1
-    grep -Fq 'hl.bind("SUPER + P", hl.dsp.exec_cmd(display .. " --cycle")' "$binds" || exit 2
+    grep -Fq 'hl.bind("SUPER + P", projection.cycle,' "$binds" || exit 2
     grep -Fq 'hl.bind("SUPER + ALT + P", hl.dsp.window.pin()' "$binds" || exit 3
-    grep -Fq 'hl.bind("SUPER + CTRL + SHIFT + P", hl.dsp.exec_cmd(display .. " --safe")' "$binds" || exit 4
+    grep -Fq 'hl.bind("SUPER + CTRL + SHIFT + P", projection.safe,' "$binds" || exit 4
     grep -Fq 'hl.bind("CTRL + SUPER + P", hl.dsp.global("quickshell:panelFamilyCycle")' "$binds" || exit 5
     grep -Fq 'hl.bind("SUPER + SHIFT + P", hl.dsp.exec_cmd("playerctl play-pause")' "$binds" || exit 6
-) && pass "Display: atalhos reservados, mídia, janela fixa e família de painéis" \
+    lua "$REPO_ROOT/tests/fixtures/display-shortcuts.lua" "${binds%/*}/redshift-display.lua" || exit 7
+) && pass "Display: atalho cancela a busca do end-4 e preserva mídia, janela fixa e família de painéis" \
   || fail "Display: colisão ou regressão nos atalhos"
 
 printf "\n=============================================================================\n"

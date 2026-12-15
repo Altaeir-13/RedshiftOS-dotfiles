@@ -9,6 +9,8 @@ Use **Super + P** para abrir a projeção na tela com foco. Pressione novamente 
 | Estender | `extend` | Cria áreas independentes em todas as saídas elegíveis. |
 | Segunda tela somente | `external` | Verifica os destinos externos antes de desligar a principal. |
 
+No end-4, o atalho cancela a busca que seria aberta ao soltar Super, deixando o teclado disponível para o painel de projeção. Um toque em Super continua abrindo a busca.
+
 **Super + Ctrl + Shift + P** recupera uma saída, inclusive com o Quickshell indisponível. **Super + Alt + P** fixa a janela atual. **Super + Shift + P** controla a reprodução de mídia e **Super + Ctrl + P** alterna as famílias de painéis no end-4.
 
 ## Instalação
@@ -125,7 +127,7 @@ Execute cada linha nos dois frontends onde houver suporte. Em cada topologia, co
 | Dock USB-C/Thunderbolt com MST e duas saídas | Desacoplar e reacoplar o dock nos quatro modos, testar retorno depois de suspensão | Pendente |
 | Dois monitores com escalas distintas e uma tela rotacionada | Verificar limites do layout, cursores, janelas e leitura da confirmação | Pendente |
 
-Os ensaios atuais usam saídas virtuais. A VM Arch Linux do primeiro ensaio validou quatro modos, end-4 sem Caelestia e recuperação após remoção da saída externa virtual. O laboratório atual também confirmou os dois adaptadores, mudança de cores Material You com o painel aberto, Enter, Esc durante a aplicação e a confirmação, alternância com prévia pendente, reload e desconexão virtual. O Hyprland registrou os atalhos globais do repositório. O teclado virtual do laboratório entregou as teclas de navegação e confirmação ao painel. As combinações globais com Super ainda precisam ser acionadas em um teclado físico.
+Os ensaios atuais usam saídas virtuais. A VM Arch Linux do primeiro ensaio validou quatro modos, end-4 sem Caelestia e recuperação após remoção da saída externa virtual. O laboratório atual também confirmou os dois adaptadores, mudança de cores Material You com o painel aberto, Enter, Esc durante a aplicação e a confirmação, alternância com prévia pendente, reload e desconexão virtual. O Hyprland registrou os atalhos globais do repositório. O teclado virtual do laboratório entregou as teclas de navegação e confirmação ao painel. O atalho global também foi verificado em uma instalação hybrid em uso, com um painel eDP, entrada via uinput, ambos os frontends e o fallback Fuzzel. A matriz de conectores, GPUs e suspensão física permanece pendente.
 
 ## Validação de desempenho
 

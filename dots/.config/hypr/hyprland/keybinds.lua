@@ -108,9 +108,9 @@ hl.bind("SUPER + SHIFT + ALT + mouse:273", hl.dsp.exec_cmd(hyprScripts .. "/ai/p
 -- (requires a running ollama model)
 
 --##! Screen
-local display = [["${XDG_BIN_HOME:-$HOME/.local/bin}/redshift-display"]]
-hl.bind("SUPER + P", hl.dsp.exec_cmd(display .. " --cycle"), { description = "Screen: Redshift Display" })
-hl.bind("SUPER + CTRL + SHIFT + P", hl.dsp.exec_cmd(display .. " --safe"),
+local projection = require("hyprland.redshift-display")
+hl.bind("SUPER + P", projection.cycle, { description = "Screen: Redshift Display" })
+hl.bind("SUPER + CTRL + SHIFT + P", projection.safe,
     { description = "Screen: Recover a safe display configuration", locked = true })
 
 --# Zoom

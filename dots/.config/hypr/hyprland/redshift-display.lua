@@ -144,7 +144,18 @@ local function overlay_rules(path)
     if usable then return rules end
 end
 
-local command = [["${XDG_BIN_HOME:-$HOME/.local/bin}/redshift-display" --event ]]
+local command = [["${XDG_BIN_HOME:-$HOME/.local/bin}/redshift-display"]]
+
+function display.cycle()
+    -- A Super chord must not also toggle end-4's search when Super is released.
+    hl.dispatch(hl.dsp.global("quickshell:searchToggleReleaseInterrupt"))
+    hl.exec_cmd(command .. " --cycle")
+end
+
+function display.safe()
+    hl.exec_cmd(command .. " --safe")
+end
+
 local debounce, deadline_timer, runtime_dir
 local reload_queued = false
 
@@ -158,7 +169,7 @@ local function schedule(reload)
         debounce = nil
         local event = reload_queued and "reload" or "hotplug"
         reload_queued = false
-        hl.exec_cmd(command .. event)
+        hl.exec_cmd(command .. " --event " .. event)
     end, { timeout = 180, type = "oneshot" })
 end
 
@@ -169,7 +180,7 @@ function display.arm(timeout)
     end
     deadline_timer = hl.timer(function()
         deadline_timer = nil
-        hl.exec_cmd(command .. "deadline")
+        hl.exec_cmd(command .. " --event deadline")
     end, { timeout = timeout, type = "oneshot" })
 end
 

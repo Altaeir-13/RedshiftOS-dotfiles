@@ -57,3 +57,7 @@ redshift-doctor --repair guard       # Quickshell e Caelestia, se instalado
 O Guard solicita confirmação, compila como usuário comum em um diretório temporário e só chama `sudo pacman -U` depois que todas as compilações selecionadas terminam. Em seguida, verifica o ABI instalado. `--yes` confirma a recompilação. Use Ctrl + Super + R para carregar o runtime recompilado.
 
 A recompilação cobre os pacotes próprios do Redshift. Se o diagnóstico localizar o problema em libcava, sndio ou outra dependência externa, corrija o pacote pelo gerenciador correspondente e rode o diagnóstico novamente. A alternância restaura a interface disponível dentro da sessão. As versões instaladas dos pacotes são administradas pelo Pacman.
+
+## Projeção e recuperação de vídeo
+
+`redshift-doctor --check display` consulta a versão e a API Lua do Hyprland, as configurações XDG, a topologia e as prévias pendentes. O diagnóstico aceita `--json`. Durante uma transição de monitores, o Guard aguarda a próxima verificação antes de contar uma falha de IPC do frontend. Use **Super + Ctrl + Shift + P** ou `redshift-display --safe` para recuperar uma saída. [Procedimento via TTY e escolha da sessão](./REDSHIFT_DISPLAY.md#resgate-pelo-tty).

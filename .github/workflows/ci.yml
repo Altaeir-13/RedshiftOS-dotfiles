@@ -40,7 +40,7 @@ jobs:
               fail=1
             fi
           done < <(find . -name "*.sh" -not -path "./.git/*" -print0)
-          for f in setup diagnose dots/.local/bin/{rice-lock,redshift-guard,redshift-doctor,redshift-ui-recover} sdata/subcmd-virtmon/hypr_mon_guard sdata/dist-arch/*/PKGBUILD; do
+          for f in setup diagnose dots/.local/bin/{rice-lock,redshift-guard,redshift-doctor,redshift-ui-recover,redshift-display} sdata/subcmd-virtmon/hypr_mon_guard sdata/dist-arch/*/PKGBUILD; do
             count=$((count + 1))
             bash -n "$f" || { echo "::error file=$f::bash -n failed"; fail=1; }
           done
@@ -68,7 +68,7 @@ jobs:
       - name: Install Test Prerequisites
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq rsync jq python3-pyqt6 python3-pyqt6.qtquick qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-templates libgl1
+          sudo apt-get install -y -qq rsync jq lua5.4 python3-pyqt6 python3-pyqt6.qtquick qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-templates libgl1
 
       - name: Run Sandboxed Test Suite
         run: |

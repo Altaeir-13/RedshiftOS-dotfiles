@@ -24,6 +24,8 @@ ShellRoot {
         value: root
     }
 
+    DisplayProjection {}
+
     GSFLoader {}
     ServiceLoader {}
 

@@ -19,6 +19,8 @@ import Quickshell.Hyprland
 ShellRoot {
     id: root
 
+    DisplayProjection {}
+
     // Stuff for every panel family
     ReloadPopup {}
 

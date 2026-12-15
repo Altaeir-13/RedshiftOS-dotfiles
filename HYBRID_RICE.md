@@ -21,6 +21,8 @@ Este repositório oficial do **Redshift OS** (<https://github.com/Altaeir-13/Red
 
 ---
 
+O painel de projeção **Redshift Display** usa um único backend para end-4 e Caelestia Hybrid. As regras de monitor são aplicadas no Hyprland, e a escolha confirmada é reaproveitada quando a interface muda. [Arquitetura e recuperação](./docs/REDSHIFT_DISPLAY.md#arquitetura).
+
 ## 2. Arquitetura da Integração Híbrida
 
 1. **Alternância Transacional (`dots/.config/quickshell/ui-switch.sh`):**

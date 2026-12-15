@@ -11,6 +11,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from hyprland import MonitorEvents
+from instrumentation import mark
 from storage import (DEFAULTS, Paths, Signal, locked, read_confirmed, read_json, read_pending,
                      read_preferences, validate_connections, write_bytes, write_json)
 from topology import (MODES, SCHEMA, DisplayError, Rule, arrange, connections, independent,
@@ -62,7 +63,9 @@ class Display:
         issues = []
         prefs, confirmed = self.settings(issues)
         pending = read_state(read_pending, self.paths.pending, None, issues, "transaction")
+        mark("monitors.start")
         inventory = self.hypr.monitors()
+        mark("monitors.ready")
         monitors = self.eligible(inventory, prefs)
         primary = primary_output(monitors, prefs, (pending or confirmed or {}).get("primary"))
         focused = next((mon.name for mon in independent(monitors) if mon.focused), None)

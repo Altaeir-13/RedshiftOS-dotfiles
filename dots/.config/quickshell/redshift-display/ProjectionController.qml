@@ -27,12 +27,21 @@ Scope {
     property string projectionScreen: ""
     signal advance()
 
+    readonly property bool profiling: Quickshell.env("REDSHIFT_DISPLAY_PROFILE") === "1"
+
+    function mark(phase: string): void {
+        if (profiling)
+            console.info("RD_PROFILE", Date.now() * 1000, phase, 0);
+    }
+
     function open(): string {
         if (!requested) {
+            mark("qml.open");
             openingScreen = Hyprland.focusedMonitor?.name ?? "";
             projectionScreen = openingScreen;
             loaded = true;
             requested = true;
+            mark("qml.requested");
         }
         return "ok";
     }

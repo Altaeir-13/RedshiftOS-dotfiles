@@ -8,6 +8,7 @@ from contextlib import ExitStack
 
 from controller import DEBOUNCE
 from hyprland import MonitorEvents, command
+from instrumentation import mark
 from storage import Signal, locked
 from topology import MODES, DisplayError
 
@@ -35,19 +36,28 @@ def installed_frontends(display):
 
 
 def dispatch(display, action):
+    mark("dispatch.lock.start")
     with ExitStack() as panel:
         with locked(display.paths.dispatch_lock, 2):
+            mark("dispatch.lock.ready")
             if Signal.send(display.paths.fallback, action):
                 return
             qs = shutil.which("qs") or shutil.which("quickshell")
             if qs:
-                for frontend in installed_frontends(display):
+                mark("frontend.start")
+                frontends = installed_frontends(display)
+                mark("frontend.ready")
+                for frontend in frontends:
                     try:
+                        mark(f"ipc.start.{frontend}")
                         reply = command([qs, "-c", frontend, "ipc", "--newest", "call", "redshiftDisplay", action],
                                         timeout=0.45)
+                        mark(f"ipc.reply.{frontend}")
                         if reply.returncode == 0 and reply.stdout.strip() == "ok":
                             return
-                    except DisplayError:
+                    except DisplayError as error:
+                        phase = "timeout" if "TimeoutExpired" in str(error) else "error"
+                        mark(f"ipc.{phase}.{frontend}")
                         continue
             binary = shutil.which("fuzzel")
             if not binary:
@@ -60,12 +70,15 @@ def dispatch(display, action):
 
 
 def watch(display, output):
+    mark("watch.lock.start")
     with locked(display.paths.panel_lock), Signal(display.paths.watch) as signals, MonitorEvents(display.hypr) as events:
         events.register(signals.fd, "state")
+        mark("watch.ready")
         previous = None
         while True:
             with locked(display.paths.lock, 8, shared=True):
                 try:
+                    mark("watch.operation.lock")
                     state = display.status()
                 except DisplayError as error:
                     state = {"error": {"code": error.code, "message": str(error)}}
@@ -75,6 +88,7 @@ def watch(display, output):
             if comparable.get("pending"):
                 comparable["pending"] = {key: value for key, value in state["pending"].items() if key != "remainingMs"}
             if comparable != previous:
+                mark("watch.send")
                 output(state)
                 previous = comparable
             while True:

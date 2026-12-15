@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Window
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -19,6 +20,8 @@ Scope {
         { id: "extend", label: qsTr("Extend"), icon: "splitscreen_right" },
         { id: "external", label: qsTr("Second screen only"), icon: "desktop_windows" }
     ]
+    Component.onCompleted: controller.mark("qml.instantiated")
+    property bool profiledFrame: false
     property var state: null
     property string errorText: ""
     property int selection: 0
@@ -86,6 +89,8 @@ Scope {
             return;
         }
         const initial = !state?.available;
+        if (initial)
+            controller.mark("qml.state");
         const oldToken = preview?.token;
         state = packet;
         if (preview?.phase === "confirming") {
@@ -164,6 +169,13 @@ Scope {
     Process {
         id: watchProcess
         command: [root.controller.executable, "--watch"]
+        onStarted: root.controller.mark("qml.watch.started")
+        stderr: SplitParser {
+            onRead: line => {
+                if (root.controller.profiling)
+                    console.info(line);
+            }
+        }
         running: root.controller.requested
         stdout: SplitParser {
             onRead: line => {
@@ -284,12 +296,25 @@ Scope {
         WlrLayershell.keyboardFocus: root.controller.requested ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
         onVisibleChanged: {
-            if (visible)
+            if (visible) {
+                root.controller.mark("qml.visible");
+                root.profiledFrame = false;
                 contents.forceActiveFocus();
+            }
         }
         onScreenChanged: {
             if (visible && root.controller.requested)
                 contents.forceActiveFocus();
+        }
+
+        Connections {
+            target: root.controller.profiling ? contents.Window.window : null
+            function onFrameSwapped() {
+                if (window.visible && contents.opacity > 0 && !root.profiledFrame) {
+                    root.profiledFrame = true;
+                    root.controller.mark("qml.frame");
+                }
+            }
         }
 
         FocusScope {

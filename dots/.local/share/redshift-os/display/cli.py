@@ -1,5 +1,9 @@
 """CLI entry point for Redshift Display."""
 
+from instrumentation import mark
+
+mark("python.start")
+
 import argparse
 import json
 import os
@@ -12,6 +16,8 @@ from hyprland import Hyprland
 from selector import dispatch, watch
 from storage import locked, valid_token
 from topology import MODES, SCHEMA, DisplayError
+
+mark("python.imported")
 
 EXIT = {
     "unavailable": 4, "no_preview": 4, "no_saved": 4, "busy": 5,
@@ -122,7 +128,10 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGHUP, interrupted)
     try:
-        return run(Display(Hyprland(args.instance)), args)
+        mark("session.start")
+        compositor = Hyprland(args.instance)
+        mark("session.ready")
+        return run(Display(compositor), args)
     except BrokenPipeError:
         return 1
     except KeyboardInterrupt:

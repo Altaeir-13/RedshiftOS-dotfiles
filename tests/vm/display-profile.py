@@ -15,6 +15,7 @@ from pathlib import Path
 MARKER = re.compile(r"RD_PROFILE (\d+) ([\w.]+) (\d+)")
 COUNTS = int(os.environ.get("DISPLAY_PROFILE_COUNT", "100"))
 COLD = int(os.environ.get("DISPLAY_PROFILE_COLD", "3"))
+IDLE_SECONDS = float(os.environ.get("DISPLAY_PROFILE_IDLE", "12"))
 
 
 def now():
@@ -63,7 +64,7 @@ def usage(pid):
 def idle(pid):
     before = usage(pid)
     start = time.monotonic()
-    time.sleep(12)
+    time.sleep(IDLE_SECONDS)
     after = usage(pid)
     after["cpu_percent"] = (after.pop("ticks") - before["ticks"]) * 100 / (
         os.sysconf("SC_CLK_TCK") * (time.monotonic() - start)
@@ -86,20 +87,15 @@ def sample(frontend, events, dispatch, log, phase):
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
         marks = parse_markers(log, offsets[1])
-        if any(point[0] == "qml.frame" for point in marks):
+        if {"qml.frame", "qml.state"}.issubset({point[0] for point in marks}):
             break
         time.sleep(0.01)
     else:
-        raise RuntimeError(f"No first frame for {frontend}; markers: {marks}")
+        raise RuntimeError(f"No first frame or usable state for {frontend}; markers: {marks}")
     marks.extend(parse_markers(dispatch, offsets[0]) if dispatch.exists() else [])
     # After the frame, Escape closes the same surface in both versions.
     command("wtype", "-k", "Escape")
     events.take("closelayer")
-    if not any(point[0] == "qml.state" for point in marks):
-        # The optimized UI can render its disabled controls before state arrives.
-        marks = parse_markers(log, offsets[1]) + [point for point in marks if point[2] != 0 and not point[0].startswith("qml.")]
-        # Preserve only one instance of each timing marker.
-        marks = list(dict.fromkeys(marks))
     return {
         "type": phase, "frontend": frontend, "input_us": requested,
         "dispatch_us": compositor, "surface_us": surface, "marks": sorted(marks, key=lambda row: row[1]),

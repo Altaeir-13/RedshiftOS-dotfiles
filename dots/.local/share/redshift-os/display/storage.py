@@ -1,16 +1,14 @@
 """Private XDG files, atomic replacements and per-session synchronization."""
 
-import errno
-import fcntl
 import json
 import os
 import re
 import stat
 import tempfile
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
+from runtime import locked, private_directory, session_dir, signal_send
 from topology import MODES, SCHEMA, DisplayError, Rule, name_ok, number_ok, parse_rules
 
 MAX_FILE = 256 * 1024
@@ -22,15 +20,6 @@ DEFAULTS = {"primary": None, "external": [], "allow_virtual": []}
 def xdg(var, default):
     value = Path(os.environ.get(var) or Path.home() / default)
     return value if value.is_absolute() else Path.home() / default
-
-
-def private_directory(path):
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-        raise DisplayError("persistence", f"Unsafe directory: {path}.")
-    if info.st_mode & 0o077:
-        path.chmod(0o700)
 
 
 def read_json(path, validate):
@@ -154,29 +143,6 @@ def read_pending(path):
     return read_json(path, validate)
 
 
-@contextmanager
-def locked(path, timeout=0, *, shared=False):
-    private_directory(path.parent)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            raise DisplayError("runtime", f"Invalid lock file: {path.name}.")
-        deadline = time.monotonic() + timeout
-        how = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
-        while True:
-            try:
-                fcntl.flock(fd, how | fcntl.LOCK_NB)
-                break
-            except BlockingIOError as error:
-                if time.monotonic() >= deadline:
-                    raise DisplayError("busy", "A Redshift Display operation is already in progress.") from error
-                time.sleep(0.05)
-        yield
-    finally:
-        os.close(fd)
-
-
 class Signal:
     """A private FIFO used to wake a process blocked on events."""
 
@@ -205,25 +171,7 @@ class Signal:
         self.path.unlink(missing_ok=True)
         os.close(self.fd)
 
-    @staticmethod
-    def send(path, message="wake"):
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
-        except OSError as error:
-            if error.errno in (errno.ENOENT, errno.ENXIO):
-                return False
-            raise
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISFIFO(info.st_mode) or info.st_uid != os.getuid():
-                return False
-            if message is not None:
-                os.write(fd, (message + "\n").encode("ascii"))
-            return True
-        except BrokenPipeError:
-            return False
-        finally:
-            os.close(fd)
+    send = staticmethod(signal_send)
 
 
 class Paths:
@@ -231,7 +179,7 @@ class Paths:
         self.state_home = xdg("XDG_STATE_HOME", ".local/state")
         self.preferences = xdg("XDG_CONFIG_HOME", ".config") / "redshift/display/preferences.json"
         self.confirmed = self.state_home / "redshift/display/confirmed.json"
-        self.runtime = compositor.runtime / "redshift-display" / compositor.instance
+        self.runtime = Path(session_dir(compositor.runtime, compositor.instance))
         self.lock = self.runtime / "operation.lock"
         self.pending = self.runtime / "pending.json"
         self.overlay = self.runtime / "rules.tsv"

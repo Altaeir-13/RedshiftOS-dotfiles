@@ -7,6 +7,7 @@ import qs.services
 import qs.redshiftDisplay as Redshift
 
 Redshift.ProjectionController {
+    endpointId: "ch"
     id: root
     Tokens.screen: root.projectionScreen || (Quickshell.screens[0]?.name ?? "")
     palette: Colours.palette

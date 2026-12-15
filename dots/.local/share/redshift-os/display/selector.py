@@ -18,24 +18,7 @@ LABELS = {
 }
 
 
-def installed_frontends(display):
-    state = display.paths.state_home
-
-    def value(path):
-        try:
-            with path.open() as source:
-                return source.read(64).strip()
-        except OSError:
-            return ""
-
-    if value(state / "redshift-os/frontend-policy") == "end4":
-        return ("ii",)
-    if value(state / "quickshell/ui-switch/current") == "caelestia":
-        return ("caelestia-hybrid", "ii")
-    return ("ii", "caelestia-hybrid")
-
-
-def dispatch(display, action):
+def dispatch(display, action, *, frontends):
     mark("dispatch.lock.start")
     with ExitStack() as panel:
         with locked(display.paths.dispatch_lock, 2):
@@ -44,9 +27,6 @@ def dispatch(display, action):
                 return
             qs = shutil.which("qs") or shutil.which("quickshell")
             if qs:
-                mark("frontend.start")
-                frontends = installed_frontends(display)
-                mark("frontend.ready")
                 for frontend in frontends:
                     try:
                         mark(f"ipc.start.{frontend}")
@@ -70,8 +50,7 @@ def dispatch(display, action):
 
 
 def watch(display, output):
-    mark("watch.lock.start")
-    with locked(display.paths.panel_lock), Signal(display.paths.watch) as signals, MonitorEvents(display.hypr) as events:
+    with Signal(display.paths.watch) as signals, MonitorEvents(display.hypr) as events:
         events.register(signals.fd, "state")
         mark("watch.ready")
         previous = None

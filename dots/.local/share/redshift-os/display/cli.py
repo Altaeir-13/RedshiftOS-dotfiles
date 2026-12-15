@@ -13,18 +13,12 @@ import time
 
 from controller import Display
 from hyprland import Hyprland
-from selector import dispatch, watch
+from runtime import exit_status
+from frontend import run_action, run_watcher
 from storage import locked, valid_token
 from topology import MODES, SCHEMA, DisplayError
 
 mark("python.imported")
-
-EXIT = {
-    "unavailable": 4, "no_preview": 4, "no_saved": 4, "busy": 5,
-    "hotplug": 6, "verification": 6, "rollback": 6, "topology": 6,
-    "preferences": 7, "persistence": 7, "runtime": 7,
-}
-
 
 def parse(argv):
     parser = argparse.ArgumentParser(prog="redshift-display", allow_abbrev=False, description="Redshift Display projection and recovery")
@@ -73,7 +67,7 @@ def human_status(data, list_only):
 
 def run(display, args):
     if args.watch:
-        watch(display, emit)
+        run_watcher(display.hypr.runtime, display.hypr.instance, display, emit)
     elif args.worker:
         display.worker(args.worker[0], int(args.worker[1]))
     elif args.event:
@@ -112,7 +106,8 @@ def run(display, args):
             human_status(data, args.list)
         return 0
     else:
-        dispatch(display, "toggle" if args.toggle else "cycle" if args.cycle else "open")
+        run_action(display.hypr.runtime, display.hypr.instance,
+                   "toggle" if args.toggle else "cycle" if args.cycle else "open", display.hypr)
     if args.json:
         emit({"schema": SCHEMA, "ok": True})
     return 0
@@ -145,7 +140,7 @@ def main():
             emit({"schema": SCHEMA, "error": {"code": code, "message": str(error)}})
         elif not args.transitioning:
             print(f"redshift-display: {error}", file=sys.stderr)
-        return EXIT.get(code, 3)
+        return exit_status(code)
 
 
 if __name__ == "__main__":

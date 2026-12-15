@@ -4,11 +4,11 @@ if [[ "${REDSHIFT_DISPLAY_PROFILE:-}" == 1 ]]; then
     printf 'RD_PROFILE %s launcher.start %s\n' "${EPOCHREALTIME/./}" "$$" >&2
 fi
 data="${XDG_DATA_HOME:-$HOME/.local/share}/redshift-os/display"
-if [[ ! -r "$data/cli.py" ]]; then
+if [[ ! -r "$data/frontend.py" ]]; then
     base="$(dirname -- "$(readlink -f -- "$0")")"
     data="$base/../share/redshift-os/display"
 fi
-if [[ ! -r "$data/cli.py" ]]; then
+if [[ ! -r "$data/cli.py" || ! -r "$data/frontend.py" ]]; then
     printf '%s\n' 'Redshift Display backend is missing. Run ./setup install-files.' >&2
     exit 3
 fi
@@ -19,4 +19,12 @@ fi
 if [[ "${REDSHIFT_DISPLAY_PROFILE:-}" == 1 ]]; then
     printf 'RD_PROFILE %s launcher.exec %s\n' "${EPOCHREALTIME/./}" "$$" >&2
 fi
-exec python3 -EsB "$data/cli.py" "$@"
+if (( $# == 0 )); then
+    exec python3 -ESsB "$data/frontend.py" open
+fi
+if (( $# == 1 )); then
+    case "$1" in
+        --cycle|--toggle|--watch) exec python3 -ESsB "$data/frontend.py" "${1#--}" ;;
+    esac
+fi
+exec python3 -ESsB "$data/cli.py" "$@"

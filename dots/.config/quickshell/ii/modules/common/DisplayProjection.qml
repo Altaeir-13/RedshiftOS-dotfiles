@@ -5,6 +5,7 @@ import qs.services
 import qs.redshiftDisplay as Redshift
 
 Redshift.ProjectionController {
+    endpointId: "ii"
     palette: Appearance.m3colors
     bodyFont: Qt.font({ family: Appearance.font.family.main, pixelSize: Appearance.font.pixelSize.normal })
     titleFont: Qt.font({ family: Appearance.font.family.title, pixelSize: Appearance.font.pixelSize.title,

@@ -6,18 +6,14 @@ from dataclasses import asdict, dataclass, fields, replace
 from hashlib import sha256
 from itertools import combinations
 
+from runtime import DisplayError
+
 MODES = ("internal", "mirror", "extend", "external")
 SCHEMA = 1
 CONNECTOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PANEL = re.compile(r"(?:eDP|LVDS|DSI)(?:[-0-9]|$)", re.I)
 VIRTUAL = re.compile(r"(?:HEADLESS|TESTER|VIRTUAL|WL|WAYLAND)(?:[-0-9]|$)", re.I)
 MODE_SIZE = re.compile(r"([1-9][0-9]{0,4})x([1-9][0-9]{0,4})@[0-9.]+Hz")
-
-
-class DisplayError(Exception):
-    def __init__(self, code, message):
-        super().__init__(message)
-        self.code = code
 
 
 def name_ok(value):

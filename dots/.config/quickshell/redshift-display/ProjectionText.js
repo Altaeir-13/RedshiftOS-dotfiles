@@ -15,6 +15,7 @@ const pt = {
     "Revert": "Reverter",
     "Adjusting displays…": "Ajustando os monitores…",
     "Could not apply this projection.": "Não foi possível aplicar esta projeção.",
+    "Reading display settings…": "Consultando a configuração de tela…",
     "Could not read display settings.": "Não foi possível consultar a configuração de tela.",
     "Close": "Fechar"
 };

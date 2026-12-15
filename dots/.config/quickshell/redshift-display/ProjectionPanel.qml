@@ -22,6 +22,7 @@ Scope {
     ]
     Component.onCompleted: controller.mark("qml.instantiated")
     property bool profiledFrame: false
+    property bool leaseGranted: false
     property var state: null
     property string errorText: ""
     property int selection: 0
@@ -33,10 +34,8 @@ Scope {
     readonly property bool adjusting: preview?.phase === "applying" || actionProcess.running
     readonly property var screenTarget: {
         const screens = Quickshell.screens;
-        if (!state)
-            return null;
-        const independent = (state.monitors ?? []).filter(m => m.operational && !m.mirror && m.eligible);
-        for (const name of [controller.openingScreen, state.focused, state.primary, ...independent.map(m => m.name)]) {
+        const independent = (state?.monitors ?? []).filter(m => m.operational && !m.mirror && m.eligible);
+        for (const name of [controller.openingScreen, state?.focused, state?.primary, ...independent.map(m => m.name)]) {
             const screen = screens.find(s => s.name === name);
             if (screen && independent.some(m => m.name === name))
                 return screen;
@@ -76,19 +75,23 @@ Scope {
     }
 
     function receive(packet): void {
-        if (!controller.requested)
+        if (packet.selector === "ready") {
+            leaseGranted = true;
             return;
+        }
         if (packet.error) {
             if (packet.error.code === "busy") {
                 controller.close();
                 return;
             }
             errorText = tr(qsTr("Could not read display settings."));
-            if (!state)
-                state = {};
+            state = null;
             return;
         }
+        if (packet.schema !== 1 || !packet.available)
+            return;
         const initial = !state?.available;
+        errorText = "";
         if (initial)
             controller.mark("qml.state");
         const oldToken = preview?.token;
@@ -104,7 +107,9 @@ Scope {
         }
         if (initial) {
             const direction = queuedSteps < 0 ? -1 : 1;
-            for (let i = 0; i < Math.abs(queuedSteps) % modes.length; i++)
+            const choices = confirmable ? 2 : modes.filter((_, index) => available(index)).length;
+            const steps = choices > 0 ? Math.abs(queuedSteps) % choices : 0;
+            for (let i = 0; i < steps; i++)
                 advance(direction);
             queuedSteps = 0;
         }
@@ -176,7 +181,7 @@ Scope {
                     console.info(line);
             }
         }
-        running: root.controller.requested
+        running: root.controller.loaded
         stdout: SplitParser {
             onRead: line => {
                 try {
@@ -187,10 +192,9 @@ Scope {
             }
         }
         onExited: {
-            if (root.controller.requested && !root.state) {
-                root.errorText = root.tr(qsTr("Could not read display settings."));
-                root.state = {};
-            }
+            root.leaseGranted = false;
+            if (root.controller.requested)
+                root.controller.close();
         }
     }
 
@@ -283,7 +287,7 @@ Scope {
     PanelWindow {
         id: window
         screen: root.screenTarget
-        visible: !!root.state && root.screenTarget !== null
+        visible: root.leaseGranted && root.screenTarget !== null
         anchors.right: true
         margins.right: root.controller.spacing * 2
         implicitWidth: Math.max(64, Math.min(386, (root.screenTarget?.width ?? 400) - root.controller.spacing * 4))
@@ -472,6 +476,12 @@ Scope {
                         text: root.state?.mirrorAspectWarning ?
                               root.tr(qsTr("Different aspect ratios can cause bars or stretching.")) :
                               root.tr(qsTr("No external displays available."))
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !root.state && root.errorText === ""
+                        text: root.tr(qsTr("Reading display settings…"))
+                        color: root.palette.m3onSurfaceVariant
                     }
                     Label {
                         Layout.fillWidth: true

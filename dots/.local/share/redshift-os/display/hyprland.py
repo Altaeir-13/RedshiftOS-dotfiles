@@ -10,7 +10,7 @@ from pathlib import Path
 
 from topology import DisplayError, Rule, inventory, name_ok
 
-SIGNATURE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,115}")
+from runtime import session_runtime, valid_signature
 MIN_VERSION = (0, 57, 2)
 IPC_TIMEOUT = 1.5
 
@@ -34,11 +34,9 @@ def decoded_json(output):
 
 class Hyprland:
     def __init__(self, instance=None):
-        self.runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-        if not self.runtime.is_absolute() or not self.runtime.is_dir() or self.runtime.stat().st_uid != os.getuid():
-            raise DisplayError("runtime", "XDG_RUNTIME_DIR must belong to the current user.")
+        self.runtime = Path(session_runtime())
         self.instance = instance or os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or self.resolve_instance()
-        if not SIGNATURE.fullmatch(self.instance):
+        if not valid_signature(self.instance):
             raise DisplayError("instance", "Invalid Hyprland instance signature.")
         os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = self.instance
 
